@@ -1,3 +1,5 @@
+mod file_hasher;
+
 use pf_fastwork_core::{
     ForeignBytes, HashBackend, StateError, available_backends, backend_named, preferred_backend,
 };
@@ -149,5 +151,6 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<ResumableSha256>()?;
     module.add_function(wrap_pyfunction!(sha256_backend, module)?)?;
     module.add_function(wrap_pyfunction!(sha256_backends, module)?)?;
+    file_hasher::register(module)?;
     Ok(())
 }

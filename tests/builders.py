@@ -6,12 +6,14 @@ from collections.abc import Callable
 
 import pf_fast
 import pf_fastwork
+import pf_fastwork.build
 from pirateface.seed import hybrid, proofs
 from pirateface.work import build as stock_work
 from pirateface.work import checkpoint
 from pirateface.work.resumable_hash import ResumableSHA256
 
 from bencoded import info_bytes
+from prototype_spans import span_source
 
 STOCK_WORK_LANE = "golden"
 
@@ -76,6 +78,24 @@ def _prototype(whole_factory):
     return build
 
 
+def _native(workers):
+    def build(request):
+        with proofs.BlockHashes() as blocks:
+            torrent, v1, v2, sums = pf_fastwork.build.build(
+                request.repo,
+                request.revision,
+                _job_files(request),
+                list(request.trackers),
+                request.piece_length,
+                blocks,
+                open_spans=span_source(request.repo, request.revision, request.span),
+                workers=workers,
+            )
+            return BuildResult(torrent, v1, v2, sums, *sidecar(blocks))
+
+    return build
+
+
 class _IdleLease:
     def renew(self, strict=True):
         return 200
@@ -131,4 +151,6 @@ BUILDERS = [
     Builder("prototype-resumable", _prototype(ResumableSHA256)),
     Builder("prototype-openssl", _prototype(pf_fast.OpenSslSha256), unavailable_reason=_openssl_unavailable),
     Builder("prototype-native-sha256", _prototype(pf_fastwork.ResumableSha256)),
+    Builder("native-workers1", _native(1)),
+    Builder("native-workers4", _native(4)),
 ]

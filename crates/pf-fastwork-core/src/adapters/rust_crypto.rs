@@ -4,8 +4,8 @@ use sha2::{Digest, Sha256};
 use crate::adapters::HashBackend;
 use crate::foreign_bytes::ForeignBytes;
 use crate::ports::{
-    SHA256_BLOCK_BYTES, Sha1Digest, Sha1OneShot, Sha256Compression, Sha256Digest, Sha256OneShot,
-    Sha256Words,
+    SHA256_BLOCK_BYTES, Sha1Digest, Sha1OneShot, Sha1Stream, Sha1Streaming, Sha256Compression,
+    Sha256Digest, Sha256OneShot, Sha256Words,
 };
 
 const COPIED_BLOCKS: usize = 64;
@@ -18,6 +18,7 @@ pub const BACKEND: HashBackend = HashBackend {
     sha256_compression: &RustCrypto,
     sha256: &RustCrypto,
     sha1: &RustCrypto,
+    sha1_stream: &RustCrypto,
 };
 
 fn through_private_copies(mut rest: ForeignBytes<'_>, mut consume: impl FnMut(&[u8])) {
@@ -61,5 +62,27 @@ impl Sha1OneShot for RustCrypto {
 
     fn digest(&self, data: &[u8]) -> Sha1Digest {
         Sha1::digest(data).into()
+    }
+}
+
+struct RustCryptoSha1(Sha1);
+
+impl Sha1Streaming for RustCrypto {
+    fn begin(&self) -> Box<dyn Sha1Stream> {
+        Box::new(RustCryptoSha1(Sha1::new()))
+    }
+}
+
+impl Sha1Stream for RustCryptoSha1 {
+    fn update_foreign(&mut self, data: ForeignBytes<'_>) {
+        through_private_copies(data, |copy| self.0.update(copy));
+    }
+
+    fn update(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    fn finish(self: Box<Self>) -> Sha1Digest {
+        self.0.finalize().into()
     }
 }

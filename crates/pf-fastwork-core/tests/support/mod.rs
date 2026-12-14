@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod pipeline;
+
 pub fn patterned_message(length: usize) -> Vec<u8> {
     (0..length).map(|i| ((i * 7 + 3) % 251) as u8).collect()
 }
