@@ -1,6 +1,6 @@
 use std::fmt;
-use std::ptr;
 
+use crate::foreign_bytes::ForeignBytes;
 use crate::ports::{SHA256_BLOCK_BYTES, Sha256Compression, Sha256Digest, Sha256Words};
 
 pub const STATE_BYTES: usize = 40;
@@ -88,45 +88,32 @@ impl ResumableSha256 {
     }
 
     pub fn update(&mut self, data: &[u8]) {
-        unsafe { self.update_raw(data.as_ptr(), data.len()) }
+        self.update_foreign(ForeignBytes::from_slice(data));
     }
 
-    pub unsafe fn update_raw(&mut self, mut data: *const u8, mut length: usize) {
-        if length == 0 {
-            return;
-        }
-        self.byte_count = self.byte_count.wrapping_add(length as u64);
-        unsafe {
-            if self.pending_bytes > 0 {
-                let take = (SHA256_BLOCK_BYTES - self.pending_bytes).min(length);
-                ptr::copy_nonoverlapping(
-                    data,
-                    self.pending.as_mut_ptr().add(self.pending_bytes),
-                    take,
-                );
-                self.pending_bytes += take;
-                data = data.add(take);
-                length -= take;
-                if self.pending_bytes < SHA256_BLOCK_BYTES {
-                    return;
-                }
-                self.compression
-                    .compress_raw(&mut self.words, self.pending.as_ptr(), 1);
-                self.pending_bytes = 0;
+    pub fn update_foreign(&mut self, data: ForeignBytes<'_>) {
+        self.byte_count = self.byte_count.wrapping_add(data.len() as u64);
+        let mut rest = data;
+        if self.pending_bytes > 0 {
+            let missing = SHA256_BLOCK_BYTES - self.pending_bytes;
+            let (head, remaining) = rest.split_at(missing.min(rest.len()));
+            let filled = self.pending_bytes + head.len();
+            head.copy_to(&mut self.pending[self.pending_bytes..filled]);
+            self.pending_bytes = filled;
+            rest = remaining;
+            if self.pending_bytes < SHA256_BLOCK_BYTES {
+                return;
             }
-            let whole_blocks = length / SHA256_BLOCK_BYTES;
-            if whole_blocks > 0 {
-                self.compression
-                    .compress_raw(&mut self.words, data, whole_blocks);
-            }
-            let tail = length % SHA256_BLOCK_BYTES;
-            ptr::copy_nonoverlapping(
-                data.add(whole_blocks * SHA256_BLOCK_BYTES),
-                self.pending.as_mut_ptr(),
-                tail,
-            );
-            self.pending_bytes = tail;
+            self.compression
+                .compress(&mut self.words, ForeignBytes::from_slice(&self.pending));
+            self.pending_bytes = 0;
         }
+        let (whole_blocks, tail) = rest.split_at(rest.len() - rest.len() % SHA256_BLOCK_BYTES);
+        if !whole_blocks.is_empty() {
+            self.compression.compress(&mut self.words, whole_blocks);
+        }
+        tail.copy_to(&mut self.pending[..tail.len()]);
+        self.pending_bytes = tail.len();
     }
 
     fn bit_count(&self) -> u64 {
@@ -163,13 +150,10 @@ impl ResumableSha256 {
         padding[padded_bytes - BIT_COUNT_BYTES..padded_bytes]
             .copy_from_slice(&self.bit_count().to_be_bytes());
         let mut words = self.words;
-        unsafe {
-            self.compression.compress_raw(
-                &mut words,
-                padding.as_ptr(),
-                padded_bytes / SHA256_BLOCK_BYTES,
-            );
-        }
+        self.compression.compress(
+            &mut words,
+            ForeignBytes::from_slice(&padding[..padded_bytes]),
+        );
         let mut digest = Sha256Digest::default();
         for (encoded, word) in digest.as_chunks_mut::<WORD_BYTES>().0.iter_mut().zip(words) {
             *encoded = word.to_be_bytes();

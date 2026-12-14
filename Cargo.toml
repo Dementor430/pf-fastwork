@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/pf-fastwork-core", "crates/pf-fastwork-py"]
+exclude = ["spikes/sha256"]
 
 [workspace.package]
 version = "0.0.0"
@@ -14,9 +15,6 @@ aws-lc-sys = { version = "=0.48.0", default-features = false }
 sha2 = "=0.11.3"
 sha1 = "=0.11.0"
 pyo3 = "=0.30.1"
-
-[workspace.lints.clippy]
-missing_safety_doc = "allow"
 
 [profile.release]
 opt-level = 3

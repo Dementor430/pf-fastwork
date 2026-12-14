@@ -1,9 +1,15 @@
 mod support;
 
-use pf_fastwork_core::{HashBackend, ResumableSha256, STATE_BYTES, StateError, available_backends};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use pf_fastwork_core::{
+    ForeignBytes, HashBackend, ResumableSha256, STATE_BYTES, Sha256Compression, Sha256Words,
+    StateError, available_backends,
+};
 use support::{hex, known_answers, patterned_message, unhex};
 
 const STOCK_FIXTURE: &str = include_str!("fixtures/stock_state.txt");
+const STOCK_BEYOND_FOUR_GIB: &str = include_str!("fixtures/stock_beyond_four_gib.txt");
 const STOCK_FIXTURE_BYTES: usize = 300_000;
 const STOCK_FIXTURE_OFFSET: usize = 262_144;
 const STATE_OFFSETS: [usize; 6] = [0, 64, 16_384, 262_144, 1_048_576, 1_048_640];
@@ -200,15 +206,14 @@ fn clone_continues_independently() {
 }
 
 #[test]
-fn raw_update_equals_slice_update() {
+fn foreign_update_equals_slice_update() {
     let message = patterned_message(MESSAGE_BYTES);
     for_every_backend(|backend| {
+        let (head, tail) = ForeignBytes::from_slice(&message).split_at(100);
         let mut hasher = fresh(backend);
-        unsafe {
-            hasher.update_raw(message.as_ptr(), 100);
-            hasher.update_raw(std::ptr::null(), 0);
-            hasher.update_raw(message.as_ptr().add(100), message.len() - 100);
-        }
+        hasher.update_foreign(head);
+        hasher.update_foreign(unsafe { ForeignBytes::readable_for(std::ptr::null(), 0) });
+        hasher.update_foreign(tail);
         assert_eq!(hasher.byte_count(), message.len() as u64);
         assert_eq!(
             hex(&hasher.digest()),
@@ -216,6 +221,67 @@ fn raw_update_equals_slice_update() {
             "{}",
             backend.name
         );
+    });
+}
+
+struct CountedBlocks;
+
+static COUNTED_BYTES: AtomicU64 = AtomicU64::new(0);
+
+impl Sha256Compression for CountedBlocks {
+    fn compress(&self, _words: &mut Sha256Words, whole_blocks: ForeignBytes<'_>) {
+        COUNTED_BYTES.fetch_add(whole_blocks.len() as u64, Ordering::Relaxed);
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn one_update_longer_than_four_gib_counts_every_byte() {
+    let unread =
+        unsafe { ForeignBytes::readable_for(std::ptr::dangling(), BEYOND_FOUR_GIB as usize) };
+    let mut hasher = ResumableSha256::new(&CountedBlocks);
+    hasher.update_foreign(unread);
+    assert_eq!(COUNTED_BYTES.load(Ordering::Relaxed), BEYOND_FOUR_GIB);
+    assert_eq!(hasher.byte_count(), BEYOND_FOUR_GIB);
+    assert_eq!(
+        hasher.state().unwrap()[..8],
+        (BEYOND_FOUR_GIB * 8).to_be_bytes()
+    );
+}
+
+#[test]
+fn digest_and_state_beyond_four_gib_equal_what_stock_produced() {
+    let mut lines = STOCK_BEYOND_FOUR_GIB.split_whitespace();
+    let state = unhex(lines.next().unwrap());
+    let state_after_two_blocks = unhex(lines.next().unwrap());
+    let digest = lines.next().unwrap();
+    let tail = patterned_message(1000);
+    for_every_backend(|backend| {
+        let mut hasher =
+            ResumableSha256::restore(backend.sha256_compression, &state, BEYOND_FOUR_GIB).unwrap();
+        hasher.update(&tail[..128]);
+        assert_eq!(
+            hasher.state().unwrap().as_slice(),
+            state_after_two_blocks,
+            "{}",
+            backend.name
+        );
+        hasher.update(&tail[128..]);
+        assert_eq!(hex(&hasher.digest()), digest, "{}", backend.name);
+    });
+}
+
+#[test]
+fn restore_refuses_an_offset_whose_bit_count_overflows() {
+    for_every_backend(|backend| {
+        let zero_bits = fresh(backend).state().unwrap();
+        for overflowing in [1 << 61, 1 << 62, 1 << 63] {
+            assert_eq!(
+                ResumableSha256::restore(backend.sha256_compression, &zero_bits, overflowing).err(),
+                Some(StateError::OffsetMismatch),
+                "offset {overflowing}"
+            );
+        }
     });
 }
 

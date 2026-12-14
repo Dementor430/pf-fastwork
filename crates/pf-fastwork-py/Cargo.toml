@@ -10,9 +10,10 @@ publish.workspace = true
 name = "_native"
 crate-type = ["cdylib"]
 
-[dependencies]
-pf-fastwork-core = { path = "../pf-fastwork-core" }
-pyo3 = { workspace = true }
+[features]
+default = ["aws-lc"]
+aws-lc = ["pf-fastwork-core/aws-lc"]
 
-[lints]
-workspace = true
+[dependencies]
+pf-fastwork-core = { path = "../pf-fastwork-core", default-features = false }
+pyo3 = { workspace = true }

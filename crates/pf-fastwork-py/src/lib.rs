@@ -1,20 +1,38 @@
 use pf_fastwork_core::{
-    HashBackend, StateError, available_backends, backend_named, preferred_backend,
+    ForeignBytes, HashBackend, StateError, available_backends, backend_named, preferred_backend,
 };
-use pyo3::buffer::PyUntypedBuffer;
-use pyo3::exceptions::{PyBufferError, PyValueError};
+use pyo3::exceptions::PyValueError;
+use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::pybacked::PyBackedBytes;
 use pyo3::types::{PyBytes, PyInt, PyType};
 
 const BLOCK_BYTES: u64 = pf_fastwork_core::SHA256_BLOCK_BYTES as u64;
 
-struct ExportedBytes {
-    start: *const u8,
-    length: usize,
+struct ContiguousExport {
+    view: Box<ffi::Py_buffer>,
 }
 
-unsafe impl Send for ExportedBytes {}
+impl ContiguousExport {
+    fn of(exporter: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let mut view = Box::new(ffi::Py_buffer::new());
+        let refused =
+            unsafe { ffi::PyObject_GetBuffer(exporter.as_ptr(), &mut *view, ffi::PyBUF_SIMPLE) };
+        if refused != 0 {
+            return Err(PyErr::fetch(exporter.py()));
+        }
+        Ok(Self { view })
+    }
+
+    fn bytes(&self) -> ForeignBytes<'_> {
+        unsafe { ForeignBytes::readable_for(self.view.buf.cast::<u8>(), self.view.len as usize) }
+    }
+}
+
+impl Drop for ContiguousExport {
+    fn drop(&mut self) {
+        Python::attach(|_| unsafe { ffi::PyBuffer_Release(&mut *self.view) });
+    }
+}
 
 fn state_error(error: StateError) -> PyErr {
     PyValueError::new_err(error.to_string())
@@ -59,14 +77,17 @@ impl ResumableSha256 {
     #[pyo3(signature = (state, expected_bytes, backend=None))]
     fn restore(
         _class: &Bound<'_, PyType>,
-        state: PyBackedBytes,
+        state: &Bound<'_, PyAny>,
         expected_bytes: &Bound<'_, PyInt>,
         backend: Option<&str>,
     ) -> PyResult<Self> {
         let backend = chosen_backend(backend)?;
-        if state.len() != pf_fastwork_core::STATE_BYTES {
+        let exported = ContiguousExport::of(state)?;
+        if exported.bytes().len() != pf_fastwork_core::STATE_BYTES {
             return Err(state_error(StateError::InvalidState));
         }
+        let mut state = [0u8; pf_fastwork_core::STATE_BYTES];
+        exported.bytes().copy_to(&mut state);
         let hasher = pf_fastwork_core::ResumableSha256::restore(
             backend.sha256_compression,
             &state,
@@ -80,19 +101,10 @@ impl ResumableSha256 {
     }
 
     fn update(&mut self, py: Python<'_>, data: &Bound<'_, PyAny>) -> PyResult<()> {
-        let buffer = PyUntypedBuffer::get(data)?;
-        if !buffer.is_c_contiguous() {
-            return Err(PyBufferError::new_err("update needs a contiguous buffer"));
-        }
-        let exported = ExportedBytes {
-            start: buffer.buf_ptr().cast::<u8>(),
-            length: buffer.len_bytes(),
-        };
+        let exported = ContiguousExport::of(data)?;
+        let bytes = exported.bytes();
         let hasher = &mut self.hasher;
-        py.detach(move || {
-            let exported = exported;
-            unsafe { hasher.update_raw(exported.start, exported.length) }
-        });
+        py.detach(move || hasher.update_foreign(bytes));
         Ok(())
     }
 
@@ -132,7 +144,7 @@ fn sha256_backends() -> Vec<&'static str> {
         .collect()
 }
 
-#[pymodule]
+#[pymodule(gil_used = true)]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<ResumableSha256>()?;
     module.add_function(wrap_pyfunction!(sha256_backend, module)?)?;

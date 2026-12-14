@@ -14,6 +14,3 @@ aws-lc = ["dep:aws-lc-sys"]
 aws-lc-sys = { workspace = true, optional = true }
 sha2 = { workspace = true }
 sha1 = { workspace = true }
-
-[lints]
-workspace = true
