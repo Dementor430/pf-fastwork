@@ -143,7 +143,7 @@ def _commit():
 def _describe_job(name, payload, source):
     total = sum(f["size"] for f in payload["files"])
     size = f"{total / jobs.GIB:.2f} GiB" if total >= jobs.GIB else f"{total / jobs.MIB:.1f} MiB"
-    return f"{name} = {payload['repoId']}@{payload['revision'][:12]}, {len(payload['files'])} files, {size}, from {source}"
+    return f"{name} = {payload['repoId']} at revision {payload['revision'][:12]}, {len(payload['files'])} files, {size}, from {source}"
 
 
 def _first(records, key):
