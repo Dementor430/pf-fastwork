@@ -1,7 +1,9 @@
 import shutil
 import socket
+import ssl
 import tempfile
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -26,6 +28,20 @@ class ConfigTest(unittest.TestCase):
         for directive in ("pid", "error_log", "client_body_temp_path", "proxy_temp_path", "fastcgi_temp_path", "uwsgi_temp_path", "scgi_temp_path"):
             with self.subTest(directive):
                 self.assertRegex(self.text, rf'{directive} "/b/run/nginx/[a-z.]+";')
+
+
+class TlsConfigTest(unittest.TestCase):
+    def setUp(self):
+        certificate = server.Certificate(Path("/b/run/nginx/cert.pem"), Path("/b/run/nginx/key.pem"))
+        self.text = server.config(Path("/b/run/nginx"), Path("/b/web"), 18123, certificate)
+
+    def test_listens_with_tls_on_loopback_only(self):
+        self.assertIn("listen 127.0.0.1:18123 ssl;", self.text)
+        self.assertNotIn("0.0.0.0", self.text)
+
+    def test_names_the_certificate_and_key_of_the_run(self):
+        self.assertIn('ssl_certificate "/b/run/nginx/cert.pem";', self.text)
+        self.assertIn('ssl_certificate_key "/b/run/nginx/key.pem";', self.text)
 
 
 class FreePortTest(unittest.TestCase):
@@ -60,6 +76,22 @@ class NginxTest(unittest.TestCase):
                 self.assertEqual((response.status, response.read()), (206, b"2345"))
             port = nginx.port
         self.assertFalse(server.in_use(port))
+
+    def test_plain_server_adds_no_trust_to_the_worker_environment(self):
+        with server.Nginx(self.root / "nginx", self.root / "web", server.free_port()) as nginx:
+            self.assertEqual(nginx.worker_env, {})
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl is not installed")
+    def test_tls_server_is_trusted_only_through_the_certificate_of_the_run(self):
+        with server.Nginx(self.root / "nginx", self.root / "web", server.free_port(), tls=True) as nginx:
+            self.assertTrue(nginx.endpoint.startswith("https://127.0.0.1:"))
+            self.assertEqual(nginx.worker_env, {"SSL_CERT_FILE": str(self.root / "nginx" / "cert.pem")})
+            request = urllib.request.Request(f"{nginx.endpoint}/hello.bin", headers={"Range": "bytes=2-5"})
+            trusting = ssl.create_default_context(cafile=nginx.worker_env["SSL_CERT_FILE"])
+            with urllib.request.urlopen(request, timeout=5, context=trusting) as response:
+                self.assertEqual((response.status, response.read()), (206, b"2345"))
+            with self.assertRaises(urllib.error.URLError):
+                urllib.request.urlopen(request, timeout=5, context=ssl.create_default_context())
 
     def test_port_is_freed_when_the_body_raises(self):
         with self.assertRaises(RuntimeError):

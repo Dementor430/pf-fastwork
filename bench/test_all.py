@@ -24,6 +24,10 @@ class OptionsTest(unittest.TestCase):
         bench_dir = Path(bench_all.parse_options([]).bench_dir).resolve()
         self.assertNotIn(Path(bench_all.__file__).resolve().parent.parent, [bench_dir, *bench_dir.parents])
 
+    def test_local_jobs_are_served_without_tls_unless_asked(self):
+        self.assertFalse(bench_all.parse_options([]).tls)
+        self.assertTrue(bench_all.parse_options(["--tls"]).tls)
+
     def test_jobs_none_runs_no_local_job(self):
         self.assertEqual(bench_all.parse_options(["--jobs", "none"]).jobs, [])
 

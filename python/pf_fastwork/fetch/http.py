@@ -54,6 +54,7 @@ class HttpFetcher:
         self.progress = threading.Condition()
         self.unfinished = collections.deque()
         self.ahead, self.closed = 0, False
+        self._hub_headers = None
 
     @property
     def spans_alive(self):
@@ -62,7 +63,9 @@ class HttpFetcher:
     def open(self, file):
         quoted = f"{urllib.parse.quote(file.revision)}/{urllib.parse.quote(file.path)}"
         url = f"{source.HF}/{file.repo}/resolve/{quoted}"
-        return self.open_url(url, hub.headers(), file.path, file.expected_size, file.offset)
+        if self._hub_headers is None:
+            self._hub_headers = hub.headers()
+        return self.open_url(url, self._hub_headers, file.path, file.expected_size, file.offset)
 
     def open_url(self, url, headers, path, expected_size=None, offset=0):
         opened = _HttpSpanSource(self, url, headers, path, expected_size, offset)

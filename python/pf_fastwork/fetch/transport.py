@@ -111,7 +111,8 @@ class KeepAliveTransport:
         self._lock = threading.Lock()
 
     def open(self, url, headers, timeout):
-        headers = {"User-Agent": stock_http.user_agent(), **headers}
+        if "User-Agent" not in headers:
+            headers = {"User-Agent": stock_http.user_agent(), **headers}
         visited = {}
         while True:
             parts = urllib.parse.urlsplit(url)

@@ -36,6 +36,20 @@ class CatalogTest(unittest.TestCase):
             {"stock threads=1", "stock threads=1 tqdm to /dev/null", "stock threads=4", "stock threads=4 tqdm to /dev/null"},
         )
 
+    def test_fetch_only_rows_compare_stock_prototype_and_the_fetcher(self):
+        fetch_only = {v.name: v for v in variants.VARIANTS if v.script == "bench_fetch.py"}
+        self.assertEqual(
+            {name: v.args for name, v in fetch_only.items()},
+            {
+                "fetch only stock": ("stock",),
+                "fetch only prototype": ("prototype",),
+                "fetch only pf_fastwork": ("fetcher",),
+                "fetch only pf_fastwork one file at a time": ("fetcher-one-file-at-a-time",),
+                "fetch only pf_fastwork no connection reuse": ("fetcher-no-reuse",),
+            },
+        )
+        self.assertTrue(all(v.uses_job and not v.reference for v in fetch_only.values()))
+
     def test_micro_needs_no_job(self):
         self.assertEqual([v.name for v in variants.VARIANTS if not v.uses_job], ["micro"])
 
