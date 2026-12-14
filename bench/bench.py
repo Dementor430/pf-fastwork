@@ -2,6 +2,7 @@ import hashlib
 import os
 import sys
 
+import ceiling
 import measure
 
 measure.require_isolation()
@@ -59,6 +60,13 @@ def stream_only():
     measure.emit("stream only (fetch + whole-file sha256)", "fetch + whole-file sha256", TOTAL, watch)
 
 
+def source_ceiling():
+    with measure.Stopwatch() as watch:
+        fetched = ceiling.fetch(source.HF, JOB)
+    assert fetched == TOTAL
+    measure.emit("source ceiling (plain fetch, no hashing)", "fetch only, no hashing", TOTAL, watch)
+
+
 def _timed_updates(make, data, count):
     h = make()
     with measure.Stopwatch() as watch:
@@ -87,5 +95,7 @@ if mode == "full":
     full(int(sys.argv[2]))
 elif mode == "stream":
     stream_only()
+elif mode == "ceiling":
+    source_ceiling()
 else:
     micro()

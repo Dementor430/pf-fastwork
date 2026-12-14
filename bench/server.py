@@ -3,6 +3,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import lifetime
+
 HOST = "127.0.0.1"
 START_TIMEOUT = 15
 STOP_TIMEOUT = 10
@@ -61,6 +63,7 @@ class Nginx:
         self._process = subprocess.Popen(
             ["nginx", "-c", str(conf), "-e", str(self._dir / "error.log")],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            preexec_fn=lifetime.die_with_parent,
         )
         try:
             self._wait_until_listening()

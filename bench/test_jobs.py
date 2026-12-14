@@ -45,6 +45,14 @@ class CatalogTest(unittest.TestCase):
             },
         )
 
+    def test_seeded_jobs_pin_the_stock_infohash(self):
+        self.assertEqual(jobs.MODEL.stock_infohash, "dac9309c849ff54d06af717bb9754e63c51d63d1")
+        self.assertEqual(jobs.MANY_SMALL.stock_infohash, "55a47152ab927fca434cce2805dd237b4a749744")
+        self.assertEqual(jobs.huge(20).stock_infohash, "bae260c7d40e90317d5a4b8b48d9bd498f90d2a8")
+
+    def test_huge_job_of_an_unmeasured_size_has_no_pin(self):
+        self.assertIsNone(jobs.huge(24).stock_infohash)
+
     def test_total_bytes(self):
         self.assertEqual(jobs.MODEL.total_bytes, 4 * GIB)
 

@@ -1,6 +1,7 @@
 import json
 import os
 import resource
+import signal
 import ssl
 import sys
 import time
@@ -8,6 +9,7 @@ from importlib import metadata
 from pathlib import Path
 
 import isolation
+import lifetime
 
 GIB = 1 << 30
 DEFAULT_JOB = {
@@ -22,6 +24,7 @@ PACKAGES = ("pirateface", "resumablesha256", "tqdm")
 
 
 def require_isolation():
+    lifetime.die_with_parent(signal.SIGKILL)
     found = isolation.violations(os.environ)
     if found:
         sys.exit("refusing to run outside the benchmark sandbox:\n" + "\n".join(f"  {problem}" for problem in found))

@@ -8,6 +8,9 @@ import table
 PREFIX = "RESULT "
 HEADERS = ["Job", "Variant", "Metric", "Runs", "Median MB/s", "Min", "Max", "Spread", "CPU s", "Torrent", "CPU", "SHA-NI"]
 NUMERIC = (3, 4, 5, 6, 7, 8)
+DIFFERS = "DIFFERS"
+NOT_VERIFIED = "NOT VERIFIED"
+NO_METRIC = "-"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -30,37 +33,49 @@ def _hashes(records):
     return tuple(sorted({r["infohash"] for r in records if r.get("infohash")}))
 
 
-def _verdict(group, reference_hashes):
+def _verdict(group, expected):
     hashes = _hashes(group)
     if not hashes:
         return "-"
-    if not reference_hashes:
-        return "no stock run"
-    if len(reference_hashes) > 1 or hashes != reference_hashes:
-        return "DIFFERS"
+    if not expected:
+        return NOT_VERIFIED
+    if len(expected) > 1 or hashes != expected:
+        return DIFFERS
     return "reference" if any(r.get("reference") for r in group) else "same as stock"
 
 
-def summarize(records):
-    groups = {}
+def _expected(records, job, pinned):
+    stock = _hashes([r for r in records if r["job"] == job and r.get("reference")])
+    return tuple(sorted({*stock, *([pinned[job]] if pinned.get(job) else [])}))
+
+
+def summarize(records, pinned=None):
+    variants = {}
     for record in records:
-        groups.setdefault((record["job"], record["variant"], record["metric"]), []).append(record)
+        variants.setdefault((record["job"], record["variant"]), []).append(record)
     rows = []
-    for (job, variant, metric), group in groups.items():
-        measured = [r for r in group if r["status"] == "ok"]
-        reference = _hashes([r for r in records if r["job"] == job and r.get("reference")])
-        rows.append(
-            Row(
-                job=job,
-                variant=variant,
-                metric=metric,
-                speed=stats.summarize([r["mb_per_s"] for r in measured]) if measured else None,
-                cpu_s=statistics.median(r["cpu_s"] for r in measured) if measured else None,
-                failed=len(group) - len(measured),
-                infohashes=_hashes(group),
-                torrent=_verdict(group, reference),
+    for (job, variant), attempts in variants.items():
+        measured = [r for r in attempts if r["status"] == "ok"]
+        failed = len(attempts) - len(measured)
+        expected = _expected(records, job, pinned or {})
+        metrics = {}
+        for record in measured:
+            metrics.setdefault(record["metric"], []).append(record)
+        for metric, group in metrics.items():
+            rows.append(
+                Row(
+                    job=job,
+                    variant=variant,
+                    metric=metric,
+                    speed=stats.summarize([r["mb_per_s"] for r in group]),
+                    cpu_s=statistics.median(r["cpu_s"] for r in group),
+                    failed=failed,
+                    infohashes=_hashes(group),
+                    torrent=_verdict(group, expected),
+                )
             )
-        )
+        if not metrics:
+            rows.append(Row(job, variant, NO_METRIC, None, None, failed, (), "-"))
     return rows
 
 
@@ -68,11 +83,13 @@ def problems(rows):
     found = []
     for row in rows:
         where = f"{row.job} / {row.variant}"
-        if row.torrent == "DIFFERS":
+        if row.torrent == DIFFERS:
             found.append(f"{where}: torrent differs from stock")
+        if row.torrent == NOT_VERIFIED:
+            found.append(f"{where}: torrent not verified, no stock run and no pinned stock infohash for this job")
         if row.failed:
             found.append(f"{where}: {row.failed} failed run{'s' if row.failed > 1 else ''}")
-    return found
+    return list(dict.fromkeys(found))
 
 
 def _speed(mb_per_s):
@@ -81,9 +98,9 @@ def _speed(mb_per_s):
 
 def _cells(row, cpu_model, sha_ni):
     if row.speed is None:
-        measured = [f"0 ({row.failed} failed)", "-", "-", "-", "-", "-"]
+        measured = [f"0 of {row.failed}", "-", "-", "-", "-", "-"]
     else:
-        runs = f"{row.speed.runs} ({row.failed} failed)" if row.failed else str(row.speed.runs)
+        runs = f"{row.speed.runs} of {row.speed.runs + row.failed}" if row.failed else str(row.speed.runs)
         measured = [
             runs,
             _speed(row.speed.median),

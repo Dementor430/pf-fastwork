@@ -6,6 +6,8 @@ A, B = "a" * 40, "b" * 40
 
 
 def run(variant, mb, infohash=None, reference=False, job="model", metric="build", status="ok", cpu=1.0):
+    if status == "failed":
+        return {"job": job, "variant": variant, "metric": "-", "status": "failed", "reference": reference}
     return {
         "job": job, "variant": variant, "metric": metric, "status": status, "reference": reference,
         "mb_per_s": mb, "cpu_s": cpu, "infohash": infohash,
@@ -42,14 +44,27 @@ class SummarizeTest(unittest.TestCase):
         rows = results.summarize([run("s", 1, cpu=10.0), run("s", 1, cpu=30.0), run("s", 1, cpu=11.0)])
         self.assertEqual(rows[0].cpu_s, 11.0)
 
-    def test_failed_runs_are_counted_but_not_measured(self):
-        rows = results.summarize([run("s", 90), run("s", None, status="failed")])
-        self.assertEqual((rows[0].speed.runs, rows[0].failed), (1, 1))
+    def test_failed_run_is_counted_on_the_row_of_its_variant(self):
+        rows = results.summarize([run("s", 500), run("s", None, status="failed"), run("s", 100)])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0].metric, rows[0].speed.runs, rows[0].speed.median, rows[0].failed), ("build", 2, 300, 1))
+
+    def test_failed_run_is_counted_on_every_metric_row_of_its_variant(self):
+        rows = results.summarize([
+            run("micro", 1, metric="sha1", job="-"), run("micro", 2, metric="sha256", job="-"),
+            run("micro", None, status="failed", job="-"),
+        ])
+        self.assertEqual([(r.metric, r.failed) for r in rows], [("sha1", 1), ("sha256", 1)])
+
+    def test_failure_of_another_variant_or_job_is_not_counted(self):
+        rows = results.summarize([run("a", 1), run("b", None, status="failed"), run("a", None, status="failed", job="small")])
+        self.assertEqual([(r.job, r.variant, r.failed) for r in rows], [("model", "a", 0), ("model", "b", 1), ("small", "a", 1)])
 
     def test_variant_with_only_failures_has_no_speed(self):
         rows = results.summarize([run("s", None, status="failed")])
+        self.assertEqual(len(rows), 1)
         self.assertIsNone(rows[0].speed)
-        self.assertEqual(rows[0].failed, 1)
+        self.assertEqual((rows[0].metric, rows[0].failed), ("-", 1))
 
 
 class TorrentVerdictTest(unittest.TestCase):
@@ -71,8 +86,24 @@ class TorrentVerdictTest(unittest.TestCase):
         got = self.verdicts([run("stock 1", 1, A, True), run("stock 4", 1, B, True)])
         self.assertEqual(set(got.values()), {"DIFFERS"})
 
-    def test_without_stock_there_is_nothing_to_compare_to(self):
-        self.assertEqual(self.verdicts([run("proto", 1, A)])["proto"], "no stock run")
+    def test_without_stock_run_or_pin_the_torrent_is_not_verified(self):
+        self.assertEqual(self.verdicts([run("proto", 1, A)])["proto"], "NOT VERIFIED")
+
+    def test_pinned_stock_infohash_verifies_a_run_without_stock_rows(self):
+        rows = results.summarize([run("proto", 1, A)], pinned={"model": A})
+        self.assertEqual(rows[0].torrent, "same as stock")
+
+    def test_pinned_stock_infohash_catches_a_wrong_torrent_without_stock_rows(self):
+        rows = results.summarize([run("proto", 1, B)], pinned={"model": A})
+        self.assertEqual(rows[0].torrent, "DIFFERS")
+
+    def test_stock_run_that_differs_from_its_pin_is_flagged(self):
+        rows = results.summarize([run("stock", 1, B, True), run("proto", 1, B)], pinned={"model": A})
+        self.assertEqual([r.torrent for r in rows], ["DIFFERS", "DIFFERS"])
+
+    def test_pin_of_another_job_does_not_verify(self):
+        rows = results.summarize([run("proto", 1, A, job="hf")], pinned={"model": A})
+        self.assertEqual(rows[0].torrent, "NOT VERIFIED")
 
     def test_reference_is_per_job(self):
         got = results.summarize([
@@ -85,6 +116,19 @@ class TorrentVerdictTest(unittest.TestCase):
 class ProblemsTest(unittest.TestCase):
     def test_clean_rows_have_no_problems(self):
         self.assertEqual(results.problems(results.summarize([run("stock", 1, A, True), run("proto", 1, A)])), [])
+
+    def test_unverified_torrent_is_a_problem(self):
+        self.assertEqual(
+            results.problems(results.summarize([run("proto", 1, A)])),
+            ["model / proto: torrent not verified, no stock run and no pinned stock infohash for this job"],
+        )
+
+    def test_partial_failure_is_a_problem_once_per_variant(self):
+        rows = results.summarize([
+            run("micro", 1, metric="sha1", job="-"), run("micro", 2, metric="sha256", job="-"),
+            run("micro", None, status="failed", job="-"),
+        ])
+        self.assertEqual(results.problems(rows), ["- / micro: 1 failed run"])
 
     def test_failures_and_differences_are_named(self):
         rows = results.summarize([run("stock", 1, A, True), run("proto", 1, B), run("x", None, status="failed")])
@@ -114,7 +158,12 @@ class RenderTest(unittest.TestCase):
 
     def test_failed_only_row_shows_failure(self):
         text = results.render(results.summarize([run("s", None, status="failed")]), cpu_model="c", sha_ni="no")
-        self.assertIn("0 (1 failed)", text)
+        self.assertIn("| 0 of 1 |", text)
+
+    def test_partly_failed_row_shows_measured_of_attempted(self):
+        rows = results.summarize([run("s", 500), run("s", None, status="failed"), run("s", 100)])
+        cells = [c.strip() for c in results.render(rows, cpu_model="c", sha_ni="no").splitlines()[2].strip("|").split("|")]
+        self.assertEqual(cells[3:5], ["2 of 3", "300"])
 
     def test_summary_records_are_json_ready(self):
         rows = results.summarize([run("stock", 88.04, A, True, cpu=1.004), run("stock", 94.96, A, True, cpu=1.004)])
