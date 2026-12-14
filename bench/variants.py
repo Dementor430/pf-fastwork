@@ -34,6 +34,11 @@ VARIANTS = (
     Variant("prototype openssl workers=2", "bench_fast.py", ("speed", "openssl", "2")),
     Variant("prototype hashlib workers=16", "bench_fast.py", ("speed", "hashlib", "16")),
     Variant("prototype resumable workers=2", "bench_fast.py", ("speed", "resumable", "2")),
+    Variant("fetch only stock", "bench_fetch.py", ("stock",)),
+    Variant("fetch only prototype", "bench_fetch.py", ("prototype",)),
+    Variant("fetch only pf_fastwork", "bench_fetch.py", ("fetcher",)),
+    Variant("fetch only pf_fastwork one file at a time", "bench_fetch.py", ("fetcher-one-file-at-a-time",)),
+    Variant("fetch only pf_fastwork no connection reuse", "bench_fetch.py", ("fetcher-no-reuse",)),
     Variant("micro", "bench.py", ("micro",), uses_job=False),
 )
 

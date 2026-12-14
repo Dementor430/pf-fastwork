@@ -54,6 +54,7 @@ def parse_options(argv):
     )
     parser.add_argument("--bench-dir", default=default_bench_dir(), help="where benchmark data and results live (default: %(default)s)")
     parser.add_argument("--port", type=int, help="nginx port on 127.0.0.1 (default: any free port)")
+    parser.add_argument("--tls", action="store_true", help="serve the local jobs over TLS with a certificate made for this run")
     parser.add_argument("--runs", type=_positive, default=3, help="runs per variant (default: %(default)s)")
     parser.add_argument("--jobs", type=_job_names, default=["model", "small"], help="comma-separated local jobs: model, small, or none (default: model,small)")
     parser.add_argument("--variants", default="", help="comma-separated name parts or globs; see --list (default: all)")
@@ -209,7 +210,7 @@ def run(options):
     facts = machine.describe()
     uses_jobs = any(v.uses_job for v in selected)
     local = local_jobs(options) if uses_jobs else []
-    payloads, endpoints, job_lines, records, warnings = {}, {}, [], [], []
+    payloads, endpoints, trust, job_lines, records, warnings = {}, {}, {}, [], [], []
     try:
         with contextlib.ExitStack() as stack:
             (run_dir / "logs").mkdir(parents=True)
@@ -219,11 +220,11 @@ def run(options):
                 warnings = machine.page_cache_warnings({job.name: job.total_bytes for job in local}, machine.available_memory())
                 for warning in warnings:
                     say(f"WARNING {warning}")
-                nginx = stack.enter_context(server.Nginx(run_dir / "nginx", bench_dir / "web", options.port or server.free_port()))
+                nginx = stack.enter_context(server.Nginx(run_dir / "nginx", bench_dir / "web", options.port or server.free_port(), options.tls))
                 say(f"nginx serves {bench_dir / 'web'} on {nginx.endpoint}")
                 for job in local:
-                    payloads[job.name], endpoints[job.name] = job.payload(), nginx.endpoint
-                    job_lines.append(_describe_job(job.name, job.payload(), "local nginx"))
+                    payloads[job.name], endpoints[job.name], trust[job.name] = job.payload(), nginx.endpoint, nginx.worker_env
+                    job_lines.append(_describe_job(job.name, job.payload(), "local nginx over TLS" if options.tls else "local nginx"))
             if options.hf_repo and uses_jobs:
                 payload = hf.fetch_job(options.hf_repo, options.hf_revision)
                 hf.require_at_most(payload, options.hf_max_gib)
@@ -235,7 +236,7 @@ def run(options):
                 sys.exit("nothing to run: no job selected and no variant that runs without one")
             with open(results_path, "a") as out:
                 for number, step in enumerate(steps, 1):
-                    env = isolation.worker_env(os.environ, str(run_dir), endpoints[step.job]) | step.variant.env
+                    env = isolation.worker_env(os.environ, str(run_dir), endpoints[step.job]) | trust.get(step.job, {}) | step.variant.env
                     if step.variant.uses_job:
                         job_file = run_dir / f"job-{step.job}.json"
                         job_file.write_text(json.dumps(payloads[step.job]))
