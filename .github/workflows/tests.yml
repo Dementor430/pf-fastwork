@@ -1,0 +1,21 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  golden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: Golden suite against stock pirateface
+        run: nix-shell --run 'uv run --locked pytest'
+        env:
+          PF_GOLDEN_REQUIRE_ALL_BUILDERS: "1"
