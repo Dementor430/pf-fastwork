@@ -39,6 +39,7 @@ VARIANTS = (
     Variant("prototype hashlib workers=16", "bench_fast.py", ("speed", "hashlib", "16")),
     Variant("prototype resumable workers=2", "bench_fast.py", ("speed", "resumable", "2")),
     Variant("prototype native workers=2", "bench_fast.py", ("speed", "native", "2"), native=True),
+    *(Variant(f"native workers={workers}", "bench_native.py", (str(workers),), native=True) for workers in (1, 2, 4, 8, 16)),
     Variant("micro", "bench.py", ("micro",), uses_job=False),
 )
 

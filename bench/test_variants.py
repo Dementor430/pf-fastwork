@@ -37,6 +37,12 @@ class CatalogTest(unittest.TestCase):
             {"stock threads=1", "stock threads=1 tqdm to /dev/null", "stock threads=4", "stock threads=4 tqdm to /dev/null"},
         )
 
+    def test_native_pipeline_is_measured_at_every_worker_count_of_issue_4(self):
+        rows = [v for v in variants.VARIANTS if v.name.startswith("native workers=")]
+        self.assertEqual([v.name for v in rows], [f"native workers={workers}" for workers in (1, 2, 4, 8, 16)])
+        self.assertEqual([v.args for v in rows], [("1",), ("2",), ("4",), ("8",), ("16",)])
+        self.assertTrue(all(v.native and v.script == "bench_native.py" and not v.reference for v in rows))
+
     def test_micro_needs_no_job(self):
         self.assertEqual([v.name for v in variants.VARIANTS if not v.uses_job], ["micro"])
 
@@ -54,6 +60,7 @@ class SelectTest(unittest.TestCase):
                 "prototype openssl workers=2",
                 "prototype resumable workers=2",
                 "prototype native workers=2",
+                "native workers=2",
             ],
         )
 
