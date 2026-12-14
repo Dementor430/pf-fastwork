@@ -52,5 +52,5 @@ def test_builder_is_byte_identical_to_stock(request, golden, builder):
     require_available(builder)
     known_divergence = KNOWN_DIVERGENCES.get((golden.case.name, builder.name))
     if known_divergence:
-        request.applymarker(pytest.mark.xfail(strict=True, reason=known_divergence))
+        request.applymarker(pytest.mark.xfail(strict=True, raises=AssertionError, reason=known_divergence))
     assert_identical_to_stock(builder, golden)

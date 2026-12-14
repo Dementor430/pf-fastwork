@@ -7,9 +7,6 @@ from pirateface.seed import hybrid, proofs
 
 from builders import BuildRequest, BuildResult, sidecar
 
-REPO = "golden/model"
-REVISION = "rev0"
-TRACKERS = ("http://tracker.invalid/announce", "http://backup.invalid/announce")
 REQUIRE_ALL_BUILDERS = "PF_GOLDEN_REQUIRE_ALL_BUILDERS"
 COMPARED_FIELDS = ("v1_infohash", "v2_infohash", "sha256_sums", "block_index", "block_hashes", "torrent")
 
@@ -27,16 +24,18 @@ def stock_build(case, contents):
     sums = {}
     with proofs.BlockHashes() as blocks:
         torrent, v1, v2 = hybrid.build_from(
-            REPO.split("/")[1], sources, list(TRACKERS), case.piece_length, sums, blocks
+            case.torrent_name, sources, list(case.trackers), case.piece_length, sums, blocks
         )
         return BuildResult(torrent, v1, v2, sums, *sidecar(blocks))
 
 
 def publish(hub, case):
     contents = case.contents()
-    hub.publish(REPO, REVISION, contents, redirect_to_cdn=case.redirect_to_cdn)
+    hub.publish(case.repo, case.revision, contents, redirect_to_cdn=case.redirect_to_cdn)
     files = tuple({"path": path, "size": size} for path, size in case.sizes.items())
-    request = BuildRequest(hub.endpoint, REPO, REVISION, files, TRACKERS, case.piece_length, case.span)
+    request = BuildRequest(
+        hub.endpoint, case.repo, case.revision, files, case.trackers, case.piece_length, case.span
+    )
     return Golden(case, request, stock_build(case, contents))
 
 

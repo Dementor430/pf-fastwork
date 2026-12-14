@@ -26,8 +26,11 @@ def _builder_accepts_case(item):
     return builder is None or case is None or builder.accepts(case.piece_length, case.total_size)
 
 
-def pytest_collection_modifyitems(items):
-    items[:] = [item for item in items if _builder_accepts_case(item)]
+def pytest_collection_modifyitems(config, items):
+    deselected = [item for item in items if not _builder_accepts_case(item)]
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = [item for item in items if _builder_accepts_case(item)]
 
 
 @pytest.fixture(scope="session", autouse=True)
