@@ -1,16 +1,21 @@
 import hashlib
 import os
 import sys
-import time
+
+import measure
+
+measure.require_isolation()
 
 from pirateface import ui
 from pirateface.seed import hybrid, proofs
 from pirateface.work import build, checkpoint, source
 
-GIB = 1 << 30
-FILES = [{"path": "a.bin", "size": 3 * GIB}, {"path": "b.bin", "size": GIB}]
-TOTAL = sum(f["size"] for f in FILES)
-JOB = {"repoId": "org/model", "revision": "rev0", "leaseId": "bench", "files": FILES}
+JOB = measure.load_job()
+FILES = JOB["files"]
+TOTAL = measure.total_bytes(JOB)
+MICRO_SMALL_UPDATES = 20000
+MICRO_LARGE_UPDATES = 20
+MICRO_LARGE_BYTES = 1 << 24
 
 
 class FakeLease:
@@ -29,51 +34,49 @@ class FakeLease:
         self.done += n
 
 
-def report(label, seconds, size=TOTAL):
-    cpu = time.process_time()
-    print(f"{label}: {seconds:.2f} s wall, {size / seconds / 1e6:.0f} MB/s, {cpu:.2f} s cpu", flush=True)
-
-
 def full(threads):
     assert str(checkpoint.STATE_FILE).startswith(os.environ["XDG_CONFIG_HOME"])
     checkpoint.clear_files("bench")
     checkpoint.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    started = time.perf_counter()
-    with proofs.sidecar(checkpoint.blocks_path("bench")) as blocks:
-        data, _, infohash = build.build(
-            JOB, None, ["http://tracker.invalid/announce"], "bench", blocks,
-            saved=([], None), lease=FakeLease(), threads=threads,
-        )
-    report(f"full threads={threads} infohash={infohash}", time.perf_counter() - started)
+    with measure.Stopwatch() as watch:
+        with proofs.sidecar(checkpoint.blocks_path("bench")) as blocks:
+            data, _, infohash = build.build(
+                JOB, None, measure.TRACKERS, "bench", blocks,
+                saved=([], None), lease=FakeLease(), threads=threads,
+            )
+    measure.emit(f"full threads={threads} infohash={infohash}", "build", TOTAL, watch, infohash)
     checkpoint.clear_files("bench")
 
 
 def stream_only():
-    started = time.perf_counter()
-    for f in FILES:
-        with source.open_file("org/model", "rev0", f["path"], lambda n: None, lambda *a: None, expected_size=f["size"]) as s:
-            while s.read(hybrid.BLOCK):
-                pass
-    report("stream only (fetch + whole-file sha256)", time.perf_counter() - started)
+    with measure.Stopwatch() as watch:
+        for f in FILES:
+            with source.open_file(
+                JOB["repoId"], JOB["revision"], f["path"], lambda n: None, lambda *a: None, expected_size=f["size"]
+            ) as s:
+                while s.read(hybrid.BLOCK):
+                    pass
+    measure.emit("stream only (fetch + whole-file sha256)", "fetch + whole-file sha256", TOTAL, watch)
+
+
+def _timed_updates(make, data, count):
+    h = make()
+    with measure.Stopwatch() as watch:
+        for _ in range(count):
+            h.update(data)
+    return watch
 
 
 def micro():
     import resumablesha256
 
     block = os.urandom(hybrid.BLOCK)
-    big = os.urandom(1 << 24)
+    big = os.urandom(MICRO_LARGE_BYTES)
     for name, make in [("sha256 openssl", hashlib.sha256), ("sha1 openssl", hashlib.sha1), ("resumablesha256", resumablesha256.sha256)]:
-        h = make()
-        started = time.perf_counter()
-        for _ in range(20000):
-            h.update(block)
-        small = 20000 * hybrid.BLOCK / (time.perf_counter() - started) / 1e6
-        h = make()
-        started = time.perf_counter()
-        for _ in range(20):
-            h.update(big)
-        large = 20 * len(big) / (time.perf_counter() - started) / 1e6
-        print(f"{name}: {small:.0f} MB/s in 16 KiB updates, {large:.0f} MB/s in 16 MiB updates", flush=True)
+        small = _timed_updates(make, block, MICRO_SMALL_UPDATES)
+        measure.emit(f"{name} in 16 KiB updates", f"{name}, 16 KiB updates", MICRO_SMALL_UPDATES * len(block), small)
+        large = _timed_updates(make, big, MICRO_LARGE_UPDATES)
+        measure.emit(f"{name} in 16 MiB updates", f"{name}, 16 MiB updates", MICRO_LARGE_UPDATES * len(big), large)
 
 
 mode = sys.argv[1]
