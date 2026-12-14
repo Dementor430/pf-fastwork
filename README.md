@@ -21,16 +21,25 @@ nix-shell --run 'python3 bench/all.py'
 The default run takes about 15 minutes and needs 5 GiB of disk. It never contacts pirateface.co: every worker
 runs with `PF_API` pointed at a dead loopback port, without a token or account key, and only uses the
 fetch and hash path with a fake lease. `bench.py` and `bench_fast.py` refuse to start outside that sandbox.
+Workers get a fixed environment: only the variables listed in `bench/isolation.py` are taken from the calling
+shell, so proxy settings, `PF_*` and `BENCH_*` variables cannot change the numbers.
 
 What it prints:
 
-- a header with CPU model, SHA-NI, AVX2, kernel, Python, OpenSSL and package versions and the load average,
+- a header with CPU model, SHA-NI, AVX2, virtualization (WSL2 or another hypervisor), kernel, Python, OpenSSL
+  and package versions and the load average; a feature that cannot be read is reported as unknown, not as no,
 - a Markdown table with one row per job, variant and metric: runs, median MB/s, min, max, spread
   (`(max - min) / median`), median CPU seconds, whether the v1 infohash equals stock, CPU model and SHA-NI,
 - the same rows as JSON lines, ready to paste into an issue,
 - the path of `results.jsonl`, which also holds every single run.
 
-It exits with 1 when a run failed or a variant produced a different torrent than stock.
+It exits with 1 when a run failed, when a variant produced a different torrent than stock, or when a torrent
+could not be checked at all. The local jobs are seeded, so their stock v1 infohashes are pinned in
+`bench/jobs.py`; a run without any stock row is still compared with the pin. A Hugging Face job has no pin and
+needs a stock row in the same run.
+
+A harness stopped by SIGTERM, SIGHUP, SIGQUIT or Ctrl-C stops nginx and the running worker. On Linux both
+also end when the harness is killed outright.
 
 ### Jobs
 
@@ -48,6 +57,13 @@ Free disk space is checked before anything is written.
 
 `bench/variants.py` holds the variant table; a new implementation is one more `Variant` row. Stock rows are
 the reference for the torrent comparison. `python3 bench/all.py --list` prints the names.
+
+- `source ceiling` fetches every byte with 4 plain range requests at a time and hashes nothing. A variant that
+  comes close to it is limited by nginx, the disk or the network, not by its own code. When a job is larger
+  than the available RAM the output carries a warning, because nginx then reads from disk.
+- The `tqdm to /dev/null` rows add a tqdm bar that writes to /dev/null. This is not the stock progress bar,
+  which only draws on a terminal.
+- Each round starts one variant later than the round before, so no variant always runs first or last.
 
 ### Options
 

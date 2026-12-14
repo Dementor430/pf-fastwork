@@ -15,6 +15,7 @@ REVISION = "rev0"
 EDGE_SIZES = (0, 1, 16383, 16384, 16385, 262143, 262144, 262145, MIB - 1)
 MANY_SMALL_COUNT = 320
 MANY_SMALL_FOLDERS = 8
+HUGE_STOCK_INFOHASHES = {20: "bae260c7d40e90317d5a4b8b48d9bd498f90d2a8"}
 
 
 class NotEnoughDisk(Exception):
@@ -27,6 +28,7 @@ class Job:
     repo: str
     revision: str
     files: tuple
+    stock_infohash: str | None = None
 
     @property
     def total_bytes(self):
@@ -49,14 +51,14 @@ def many_small():
         folder = index % (MANY_SMALL_FOLDERS + 1)
         name = f"file-{index:03d}.bin"
         files.append((name if folder == MANY_SMALL_FOLDERS else f"shard-{folder}/{name}", size))
-    return Job("small", "org/manysmall", REVISION, tuple(files))
+    return Job("small", "org/manysmall", REVISION, tuple(files), "55a47152ab927fca434cce2805dd237b4a749744")
 
 
 def huge(gib):
-    return Job("huge", "org/huge", REVISION, (("huge.bin", gib * GIB),))
+    return Job("huge", "org/huge", REVISION, (("huge.bin", gib * GIB),), HUGE_STOCK_INFOHASHES.get(gib))
 
 
-MODEL = Job("model", "org/model", REVISION, (("a.bin", 3 * GIB), ("b.bin", GIB)))
+MODEL = Job("model", "org/model", REVISION, (("a.bin", 3 * GIB), ("b.bin", GIB)), "dac9309c849ff54d06af717bb9754e63c51d63d1")
 MANY_SMALL = many_small()
 
 

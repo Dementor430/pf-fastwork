@@ -20,19 +20,20 @@ class CatalogTest(unittest.TestCase):
                 "prototype hashlib workers=16",
                 "prototype resumable workers=2",
                 "micro",
+                "source ceiling",
             },
             names,
         )
 
     def test_progress_bar_is_measured_on_and_off(self):
         by_name = {v.name: v for v in variants.VARIANTS}
-        self.assertEqual(by_name["stock threads=1 tqdm"].env, {"BENCH_TQDM": "1"})
+        self.assertEqual(by_name["stock threads=1 tqdm to /dev/null"].env, {"BENCH_TQDM": "1"})
         self.assertEqual(by_name["stock threads=1"].env, {})
 
     def test_only_stock_builds_are_the_reference(self):
         self.assertEqual(
             {v.name for v in variants.VARIANTS if v.reference},
-            {"stock threads=1", "stock threads=1 tqdm", "stock threads=4", "stock threads=4 tqdm"},
+            {"stock threads=1", "stock threads=1 tqdm to /dev/null", "stock threads=4", "stock threads=4 tqdm to /dev/null"},
         )
 
     def test_micro_needs_no_job(self):
@@ -73,9 +74,15 @@ class ScheduleTest(unittest.TestCase):
 
     def test_rounds_interleave_variants_so_drift_hits_all_of_them(self):
         steps = variants.schedule(["model"], [self.build, self.stream], runs=2)
+        self.assertEqual({(s.run, s.variant.name) for s in steps}, {(1, "build"), (1, "stream"), (2, "build"), (2, "stream")})
+        self.assertEqual([s.run for s in steps], [1, 1, 2, 2])
+
+    def test_each_round_starts_one_variant_later(self):
+        third = variants.Variant("third", "bench.py", ("x",))
+        steps = variants.schedule(["model"], [self.build, self.stream, third], runs=4)
         self.assertEqual(
-            self.names(steps),
-            [(1, "model", "build"), (1, "model", "stream"), (2, "model", "build"), (2, "model", "stream")],
+            [s.variant.name for s in steps],
+            ["build", "stream", "third", "stream", "third", "build", "third", "build", "stream", "build", "stream", "third"],
         )
 
     def test_job_variants_run_on_every_job_and_jobless_ones_once_per_round(self):

@@ -13,6 +13,7 @@ from pathlib import Path
 import hf
 import isolation
 import jobs
+import lifetime
 import machine
 import results
 import server
@@ -23,6 +24,7 @@ LOCAL_JOBS = {"model": jobs.MODEL, "small": jobs.MANY_SMALL}
 MIN_HUGE_GIB = 20
 HF_JOB = "hf"
 SCRATCH = ("nginx", "config", "cache", "seeds")
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 EXPECTED_FAILURES = (ValueError, OSError, jobs.NotEnoughDisk, server.ServerError)
 
 
@@ -85,7 +87,8 @@ def _stop_group(process):
 def _run(command, env, log_path):
     with open(log_path, "w") as log:
         process = subprocess.Popen(
-            command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log, text=True, start_new_session=True
+            command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log, text=True,
+            start_new_session=True, preexec_fn=lifetime.die_with_parent,
         )
         try:
             stdout, _ = process.communicate()
@@ -161,13 +164,14 @@ def report(records, rows, facts, job_lines, options, results_path):
         "",
         f"- Date: {datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d %H:%M} UTC, commit {_commit()}",
         f"- CPU: {cpu.model}, {facts['logical_cpus']} logical CPUs, SHA-NI: {cpu.sha_ni_label}, "
-        f"AVX2: {'yes' if cpu.avx2 else 'no'}, AVX-512: {'yes' if cpu.avx512 else 'no'}",
-        f"- Kernel {facts['kernel']}, worker Python {_first(records, 'python')}, {_first(records, 'openssl')}, "
+        f"AVX2: {machine.label(cpu.avx2)}, AVX-512: {machine.label(cpu.avx512)}",
+        f"- Virtualization: {facts['virtualization']}, kernel {facts['kernel']}",
+        f"- Worker Python {_first(records, 'python')}, {_first(records, 'openssl')}, "
         f"pirateface {_first(records, 'pirateface')}, resumablesha256 {_first(records, 'resumablesha256')}, tqdm {_first(records, 'tqdm')}",
         f"- 1-minute load average before the runs: {min(r['load_1m_before'] for r in records):.1f} to "
         f"{max(r['load_1m_before'] for r in records):.1f} on {facts['logical_cpus']} logical CPUs",
         f"- Runs per variant: {options.runs}, variants interleaved round by round; MB = 10^6 bytes",
-        *[f"- Job {line}" for line in job_lines],
+        *[f"- {line}" if line.startswith("WARNING") else f"- Job {line}" for line in job_lines],
         *[f"- Stock v1 infohash of {job}: {infohash}" for job, infohash in reference.items()],
         "",
         results.render(rows, cpu.model, cpu.sha_ni_label),
@@ -197,20 +201,24 @@ def run(options):
     if options.list:
         print("\n".join(v.name for v in variants.VARIANTS))
         return 0
-    signal.signal(signal.SIGTERM, _terminate)
+    for signum in STOP_SIGNALS:
+        signal.signal(signum, _terminate)
     bench_dir = Path(options.bench_dir).resolve()
     run_dir = bench_dir / "runs" / f"{datetime.datetime.now():%Y%m%dT%H%M%S}-{os.getpid()}"
     results_path = Path(options.json).resolve() if options.json else run_dir / "results.jsonl"
     facts = machine.describe()
     uses_jobs = any(v.uses_job for v in selected)
     local = local_jobs(options) if uses_jobs else []
-    payloads, endpoints, job_lines, records = {}, {}, [], []
+    payloads, endpoints, job_lines, records, warnings = {}, {}, [], [], []
     try:
         with contextlib.ExitStack() as stack:
             (run_dir / "logs").mkdir(parents=True)
             results_path.parent.mkdir(parents=True, exist_ok=True)
             if local:
                 _prepare_data(local, bench_dir)
+                warnings = machine.page_cache_warnings({job.name: job.total_bytes for job in local}, machine.available_memory())
+                for warning in warnings:
+                    say(f"WARNING {warning}")
                 nginx = stack.enter_context(server.Nginx(run_dir / "nginx", bench_dir / "web", options.port or server.free_port()))
                 say(f"nginx serves {bench_dir / 'web'} on {nginx.endpoint}")
                 for job in local:
@@ -228,7 +236,6 @@ def run(options):
             with open(results_path, "a") as out:
                 for number, step in enumerate(steps, 1):
                     env = isolation.worker_env(os.environ, str(run_dir), endpoints[step.job]) | step.variant.env
-                    env.pop("BENCH_JOB", None)
                     if step.variant.uses_job:
                         job_file = run_dir / f"job-{step.job}.json"
                         job_file.write_text(json.dumps(payloads[step.job]))
@@ -241,13 +248,13 @@ def run(options):
                         say(f"[{number}/{len(steps)}] {step.job} / {step.variant.name} / {record['metric']} run {step.run}: {speed}")
                     out.flush()
                     records += produced
-                rows = results.summarize(records)
+                rows = results.summarize(records, {job.name: job.stock_infohash for job in local})
                 for row in rows:
                     out.write(json.dumps(results.summary_record(row, facts)) + "\n")
     finally:
         for name in SCRATCH:
             shutil.rmtree(run_dir / name, ignore_errors=True)
-    print(report(records, rows, facts, job_lines, options, results_path))
+    print(report(records, rows, facts, job_lines + [f"WARNING: {w}" for w in warnings], options, results_path))
     found = results.problems(rows)
     for problem in found:
         say(f"PROBLEM {problem}")

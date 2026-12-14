@@ -24,10 +24,11 @@ class Variant:
 TQDM = {"BENCH_TQDM": "1"}
 
 VARIANTS = (
+    Variant("source ceiling", "bench.py", ("ceiling",)),
     Variant("stock threads=1", "bench.py", ("full", "1"), reference=True),
-    Variant("stock threads=1 tqdm", "bench.py", ("full", "1"), env=TQDM, reference=True),
+    Variant("stock threads=1 tqdm to /dev/null", "bench.py", ("full", "1"), env=TQDM, reference=True),
     Variant("stock threads=4", "bench.py", ("full", "4"), reference=True),
-    Variant("stock threads=4 tqdm", "bench.py", ("full", "4"), env=TQDM, reference=True),
+    Variant("stock threads=4 tqdm to /dev/null", "bench.py", ("full", "4"), env=TQDM, reference=True),
     Variant("stock stream only", "bench.py", ("stream",)),
     Variant("prototype hashlib workers=2", "bench_fast.py", ("speed", "hashlib", "2")),
     Variant("prototype openssl workers=2", "bench_fast.py", ("speed", "openssl", "2")),
@@ -49,8 +50,11 @@ NO_JOB = "-"
 
 def schedule(job_names, selected, runs):
     steps = []
+    on_jobs = [v for v in selected if v.uses_job]
     for run in range(1, runs + 1):
-        steps += [Step(run, job, v) for job in job_names for v in selected if v.uses_job]
+        first = (run - 1) % len(on_jobs) if on_jobs else 0
+        rotated = on_jobs[first:] + on_jobs[:first]
+        steps += [Step(run, job, v) for job in job_names for v in rotated]
         steps += [Step(run, NO_JOB, v) for v in selected if not v.uses_job]
     return steps
 
