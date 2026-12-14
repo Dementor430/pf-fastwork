@@ -5,14 +5,19 @@ import threading
 import time
 from pathlib import Path
 
+import measure
+
+measure.require_isolation()
+
 import resumablesha256
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "prototype"))
 import pf_fast
 from pirateface.seed import hybrid, proofs
 
-GIB = 1 << 30
-TRACKERS = ["http://tracker.invalid/announce"]
+TRACKERS = measure.TRACKERS
+
+
 class Resumable:
     def __init__(self):
         self._hash = resumablesha256.sha256()
@@ -28,18 +33,18 @@ WHOLE = {"hashlib": hashlib.sha256, "resumable": Resumable, "openssl": pf_fast.O
 
 
 def speed():
-    files = [{"path": "a.bin", "size": 3 * GIB}, {"path": "b.bin", "size": GIB}]
+    job = measure.load_job()
+    total = measure.total_bytes(job)
     whole, workers = sys.argv[2], int(sys.argv[3])
     checkpoints = []
-    started = time.perf_counter()
-    with proofs.BlockHashes() as blocks:
-        _, v1, _, _ = pf_fast.build(
-            "org/model", "rev0", files, TRACKERS, hybrid.piece_length(4 * GIB), blocks,
-            workers=workers, whole_factory=WHOLE[whole],
-            on_span=(lambda path, size, v1, roots, state: checkpoints.append(state.checkpoint())) if whole == "openssl" else None,
-        )
-    seconds = time.perf_counter() - started
-    print(f"fast whole={whole} workers={workers} infohash={v1}: {seconds:.2f} s wall, {4 * GIB / seconds / 1e6:.0f} MB/s, {time.process_time():.2f} s cpu", flush=True)
+    with measure.Stopwatch() as watch:
+        with proofs.BlockHashes() as blocks:
+            _, v1, _, _ = pf_fast.build(
+                job["repoId"], job["revision"], job["files"], TRACKERS, hybrid.piece_length(total), blocks,
+                workers=workers, whole_factory=WHOLE[whole],
+                on_span=(lambda path, size, v1, roots, state: checkpoints.append(state.checkpoint())) if whole == "openssl" else None,
+            )
+    measure.emit(f"fast whole={whole} workers={workers} infohash={v1}", "build", total, watch, v1)
 
 
 def same(root, repo, names, span):

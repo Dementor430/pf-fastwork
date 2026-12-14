@@ -2,6 +2,7 @@
 set -euo pipefail
 
 root="$(realpath -m "${1:?usage: setup.sh BENCH_DIR}")"
+port="${BENCH_PORT:-18080}"
 model="$root/web/org/model/resolve/rev0"
 small="$root/web/org/small/resolve/rev0"
 mkdir -p "$model" "$small/sub" "$root/nginx" "$root/config"
@@ -27,9 +28,9 @@ http {
   fastcgi_temp_path $root/nginx/fcgi;
   uwsgi_temp_path $root/nginx/uwsgi;
   scgi_temp_path $root/nginx/scgi;
-  server { listen 127.0.0.1:18080; root $root/web; }
+  server { listen 127.0.0.1:$port; root $root/web; }
 }
 EOF
 
 nginx -c "$root/nginx/nginx.conf" -e "$root/nginx/error.log"
-echo "nginx serves $root/web on 127.0.0.1:18080; stop it with: kill \$(cat $root/nginx/nginx.pid)"
+echo "nginx serves $root/web on 127.0.0.1:$port; stop it with: kill \$(cat $root/nginx/nginx.pid)"
