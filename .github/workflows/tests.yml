@@ -21,3 +21,13 @@ jobs:
         run: nix-shell --run 'uv run --locked pytest'
         env:
           PF_GOLDEN_REQUIRE_ALL_BUILDERS: "1"
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out (actions/checkout v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install Nix (cachix/install-nix-action v32.1.1)
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
+      - name: Rust format, lints and tests of the core with both backends, natively and under qemu-user
+        run: nix-shell --run crates/check.sh

@@ -1,4 +1,5 @@
 import hashlib
+import importlib.util
 import os
 import sys
 import threading
@@ -30,6 +31,10 @@ class Resumable:
 
 
 WHOLE = {"hashlib": hashlib.sha256, "resumable": Resumable, "openssl": pf_fast.OpenSslSha256}
+if importlib.util.find_spec("pf_fastwork"):
+    import pf_fastwork
+
+    WHOLE["native"] = pf_fastwork.ResumableSha256
 
 
 def speed():

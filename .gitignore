@@ -4,4 +4,6 @@ __pycache__/
 .hypothesis/
 .pytest_cache/
 target/
+python/pf_fastwork/_native*.so
+python/pf_fastwork/_native*.pyd
 .worktrees/

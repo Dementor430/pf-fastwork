@@ -9,6 +9,38 @@ nix-shell --run 'uv run --locked pytest'
 
 The golden suite in `tests/` builds every case with stock `pirateface==0.3.0` and with each builder registered in `tests/builders.py`, and fails on any byte of difference. It talks only to an in-process fake hub on 127.0.0.1.
 
+`uv` builds the native extension `pf_fastwork._native` with maturin before the tests run, so the command needs the Rust toolchain and C compiler of the Nix shell.
+
+## Native core
+
+```
+nix-shell --run 'crates/check.sh && uv run --locked pytest'
+```
+
+`crates/check.sh` checks formatting and lints, runs the Rust tests of `crates/pf-fastwork-core` with and without the `aws-lc` feature and, on x86_64 Linux, once more under `qemu-x86_64 -cpu max` so the SHA-NI code paths are exercised. Emulation proves correctness only, never speed.
+
+| Path | Role |
+|---|---|
+| `crates/pf-fastwork-core/src/resumable_sha256.rs` | domain: SHA-256 state (eight words, byte count, pending block), stock checkpoint encoding `>Q8I` |
+| `crates/pf-fastwork-core/src/ports.rs` | ports: SHA-256 block compression, one-shot SHA-256, one-shot SHA-1 |
+| `crates/pf-fastwork-core/src/adapters/` | `aws_lc` (feature `aws-lc`, default) and `rust_crypto` (sha2 and sha1 crates), listed by preference in `mod.rs` |
+| `crates/pf-fastwork-py/` | PyO3 adapter, built by maturin as `pf_fastwork._native` |
+| `python/pf_fastwork/` | Python package |
+
+`pf_fastwork.ResumableSha256` hashes any contiguous buffer in place with the GIL released. `state()` returns the 40 bytes stock stores in its checkpoint and `ResumableSha256.restore(state, expected_bytes)` resumes from them. `pf_fastwork.sha256_backend()` names the backend in use and `sha256_backends()` lists the ones built in; `ResumableSha256("rust-crypto")` selects one by name.
+
+The test that hashes 5 GiB against stock is deselected by default:
+
+```
+nix-shell --run 'uv run --locked pytest -m slow'
+```
+
+Throughput of the class against `hashlib` and stock, one and two threads:
+
+```
+nix-shell --run 'uv run --locked python bench/resumable_sha256.py'
+```
+
 ## Benchmark
 
 One command sets up the data, starts a local nginx as a stand-in for Hugging Face, runs every variant several

@@ -5,6 +5,7 @@ import hashlib
 from collections.abc import Callable
 
 import pf_fast
+import pf_fastwork
 from pirateface.seed import hybrid, proofs
 from pirateface.work import build as stock_work
 from pirateface.work import checkpoint
@@ -129,4 +130,5 @@ BUILDERS = [
     Builder("prototype-hashlib", _prototype(hashlib.sha256)),
     Builder("prototype-resumable", _prototype(ResumableSHA256)),
     Builder("prototype-openssl", _prototype(pf_fast.OpenSslSha256), unavailable_reason=_openssl_unavailable),
+    Builder("prototype-native-sha256", _prototype(pf_fastwork.ResumableSha256)),
 ]

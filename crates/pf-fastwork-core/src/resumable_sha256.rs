@@ -51,7 +51,7 @@ impl ResumableSha256 {
         state: &[u8],
         expected_bytes: u64,
     ) -> Result<Self, StateError> {
-        if state.len() != STATE_BYTES || expected_bytes % BLOCK_BYTES != 0 {
+        if state.len() != STATE_BYTES || !expected_bytes.is_multiple_of(BLOCK_BYTES) {
             return Err(StateError::InvalidState);
         }
         let (bit_count, encoded_words) = state.split_at(BIT_COUNT_BYTES);
@@ -60,8 +60,11 @@ impl ResumableSha256 {
             return Err(StateError::OffsetMismatch);
         }
         let mut words = Sha256Words::default();
-        for (word, encoded) in words.iter_mut().zip(encoded_words.chunks_exact(WORD_BYTES)) {
-            *word = u32::from_be_bytes(encoded.try_into().unwrap());
+        for (word, encoded) in words
+            .iter_mut()
+            .zip(encoded_words.as_chunks::<WORD_BYTES>().0)
+        {
+            *word = u32::from_be_bytes(*encoded);
         }
         Ok(Self::at_block_boundary(compression, words, expected_bytes))
     }
@@ -137,8 +140,13 @@ impl ResumableSha256 {
         let mut state = [0u8; STATE_BYTES];
         let (bit_count, encoded_words) = state.split_at_mut(BIT_COUNT_BYTES);
         bit_count.copy_from_slice(&self.bit_count().to_be_bytes());
-        for (encoded, word) in encoded_words.chunks_exact_mut(WORD_BYTES).zip(self.words) {
-            encoded.copy_from_slice(&word.to_be_bytes());
+        for (encoded, word) in encoded_words
+            .as_chunks_mut::<WORD_BYTES>()
+            .0
+            .iter_mut()
+            .zip(self.words)
+        {
+            *encoded = word.to_be_bytes();
         }
         Ok(state)
     }
@@ -163,8 +171,8 @@ impl ResumableSha256 {
             );
         }
         let mut digest = Sha256Digest::default();
-        for (encoded, word) in digest.chunks_exact_mut(WORD_BYTES).zip(words) {
-            encoded.copy_from_slice(&word.to_be_bytes());
+        for (encoded, word) in digest.as_chunks_mut::<WORD_BYTES>().0.iter_mut().zip(words) {
+            *encoded = word.to_be_bytes();
         }
         digest
     }

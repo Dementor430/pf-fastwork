@@ -1,5 +1,6 @@
 import dataclasses
 import fnmatch
+from pathlib import Path
 
 PYTHON = "3.13"
 
@@ -12,11 +13,14 @@ class Variant:
     env: dict = dataclasses.field(default_factory=dict)
     uses_job: bool = True
     reference: bool = False
+    native: bool = False
 
     def command(self, bench_root):
+        project = ("--with-editable", str(Path(bench_root).parent)) if self.native else ()
         return [
             "uv", "run", "--no-project", "--managed-python", "-p", PYTHON,
             "--with-requirements", f"{bench_root}/requirements.txt",
+            *project,
             "python", f"{bench_root}/{self.script}", *self.args,
         ]
 
@@ -34,6 +38,7 @@ VARIANTS = (
     Variant("prototype openssl workers=2", "bench_fast.py", ("speed", "openssl", "2")),
     Variant("prototype hashlib workers=16", "bench_fast.py", ("speed", "hashlib", "16")),
     Variant("prototype resumable workers=2", "bench_fast.py", ("speed", "resumable", "2")),
+    Variant("prototype native workers=2", "bench_fast.py", ("speed", "native", "2"), native=True),
     Variant("micro", "bench.py", ("micro",), uses_job=False),
 )
 
