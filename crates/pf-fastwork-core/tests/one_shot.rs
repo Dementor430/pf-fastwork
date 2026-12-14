@@ -1,6 +1,6 @@
 mod support;
 
-use pf_fastwork_core::{ResumableSha256, available_backends};
+use pf_fastwork_core::{ForeignBytes, ResumableSha256, available_backends};
 use support::{hex, known_answers, patterned_message};
 
 const LENGTHS_AROUND_COPY_CHUNKS: [usize; 12] = [
@@ -36,30 +36,51 @@ fn sha1_matches_known_answers() {
 }
 
 #[test]
-fn raw_digests_equal_slice_digests() {
+fn foreign_digests_equal_slice_digests() {
     let message = patterned_message(2_097_153);
     for backend in available_backends() {
         for length in LENGTHS_AROUND_COPY_CHUNKS {
             let data = &message[..length];
-            let (sha256, sha1) = unsafe {
-                (
-                    backend.sha256.digest_raw(data.as_ptr(), length),
-                    backend.sha1.digest_raw(data.as_ptr(), length),
-                )
-            };
+            let foreign = ForeignBytes::from_slice(data);
             assert_eq!(
-                sha256,
+                backend.sha256.digest_foreign(foreign),
                 backend.sha256.digest(data),
                 "{} length {length}",
                 backend.name
             );
             assert_eq!(
-                sha1,
+                backend.sha1.digest_foreign(foreign),
                 backend.sha1.digest(data),
                 "{} length {length}",
                 backend.name
             );
         }
+    }
+}
+
+#[test]
+fn foreign_digests_match_known_answers() {
+    for backend in available_backends() {
+        for answer in known_answers() {
+            let foreign = ForeignBytes::from_slice(&answer.message);
+            assert_eq!(hex(&backend.sha256.digest_foreign(foreign)), answer.sha256);
+            assert_eq!(hex(&backend.sha1.digest_foreign(foreign)), answer.sha1);
+        }
+    }
+}
+
+#[test]
+fn empty_foreign_bytes_without_an_address_have_the_empty_digests() {
+    let nothing = unsafe { ForeignBytes::readable_for(std::ptr::null(), 0) };
+    for backend in available_backends() {
+        assert_eq!(
+            backend.sha256.digest_foreign(nothing),
+            backend.sha256.digest(&[])
+        );
+        assert_eq!(
+            backend.sha1.digest_foreign(nothing),
+            backend.sha1.digest(&[])
+        );
     }
 }
 

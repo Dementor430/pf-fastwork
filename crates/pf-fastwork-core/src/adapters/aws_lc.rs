@@ -1,8 +1,10 @@
 use aws_lc_sys::{SHA1, SHA256, SHA256_TransformBlocks};
 
 use crate::adapters::HashBackend;
+use crate::foreign_bytes::ForeignBytes;
 use crate::ports::{
-    Sha1Digest, Sha1OneShot, Sha256Compression, Sha256Digest, Sha256OneShot, Sha256Words,
+    SHA256_BLOCK_BYTES, Sha1Digest, Sha1OneShot, Sha256Compression, Sha256Digest, Sha256OneShot,
+    Sha256Words,
 };
 
 pub struct AwsLc;
@@ -15,23 +17,29 @@ pub const BACKEND: HashBackend = HashBackend {
 };
 
 impl Sha256Compression for AwsLc {
-    unsafe fn compress_raw(&self, words: &mut Sha256Words, blocks: *const u8, block_count: usize) {
-        unsafe { SHA256_TransformBlocks(words.as_mut_ptr(), blocks, block_count) }
+    fn compress(&self, words: &mut Sha256Words, whole_blocks: ForeignBytes<'_>) {
+        unsafe {
+            SHA256_TransformBlocks(
+                words.as_mut_ptr(),
+                whole_blocks.as_ptr(),
+                whole_blocks.len() / SHA256_BLOCK_BYTES,
+            )
+        }
     }
 }
 
 impl Sha256OneShot for AwsLc {
-    unsafe fn digest_raw(&self, data: *const u8, length: usize) -> Sha256Digest {
+    fn digest_foreign(&self, data: ForeignBytes<'_>) -> Sha256Digest {
         let mut digest = Sha256Digest::default();
-        unsafe { SHA256(data, length, digest.as_mut_ptr()) };
+        unsafe { SHA256(data.as_ptr(), data.len(), digest.as_mut_ptr()) };
         digest
     }
 }
 
 impl Sha1OneShot for AwsLc {
-    unsafe fn digest_raw(&self, data: *const u8, length: usize) -> Sha1Digest {
+    fn digest_foreign(&self, data: ForeignBytes<'_>) -> Sha1Digest {
         let mut digest = Sha1Digest::default();
-        unsafe { SHA1(data, length, digest.as_mut_ptr()) };
+        unsafe { SHA1(data.as_ptr(), data.len(), digest.as_mut_ptr()) };
         digest
     }
 }

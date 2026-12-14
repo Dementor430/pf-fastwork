@@ -1,8 +1,10 @@
+import ctypes
 import hashlib
 import importlib.metadata
 import os
 import struct
 import threading
+from pathlib import Path
 import time
 
 import pytest
@@ -32,6 +34,11 @@ BEYOND_FOUR_GIB = 5 << 30
 BEYOND_FOUR_GIB_CHUNK = os.urandom(64 << 20)
 BEYOND_FOUR_GIB_TAIL = os.urandom(1_000_003)
 RACE_BYTES = 256 << 20
+CORE_FIXTURES = Path(__file__).parent.parent / "crates" / "pf-fastwork-core" / "tests" / "fixtures"
+SYNTHETIC_STATE, SYNTHETIC_STATE_AFTER_TWO_BLOCKS, SYNTHETIC_DIGEST = (
+    (CORE_FIXTURES / "stock_beyond_four_gib.txt").read_text().split()
+)
+SYNTHETIC_TAIL = MESSAGE[:1000]
 
 every_backend = pytest.mark.parametrize("backend", BACKENDS)
 every_offset = pytest.mark.parametrize("offset", OFFSETS)
@@ -210,6 +217,61 @@ def test_restore_of_a_state_of_the_wrong_size_is_refused_like_stock(backend, siz
 def test_restore_beyond_the_largest_offset_is_refused(backend):
     with pytest.raises(ValueError, match="^SHA-256 checkpoint length does not match source offset$"):
         ResumableSha256.restore(stock_state(PIECE), 1 << 64, backend)
+
+
+def test_restore_accepts_a_memoryview_state():
+    native = ResumableSha256.restore(memoryview(stock_state(PIECE)), PIECE)
+    native.update(MESSAGE[PIECE:])
+    assert native.hexdigest() == DIGEST
+
+
+@every_backend
+def test_restore_of_zero_bits_at_an_offset_whose_bit_count_overflows_is_refused_like_stock(backend):
+    zero_bits = Stock().checkpoint()
+    for overflowing in (1 << 61, 1 << 62, 1 << 63, 1 << 64):
+        with pytest.raises(ValueError, match="^SHA-256 checkpoint length does not match source offset$"):
+            Stock.restore(zero_bits, overflowing)
+        with pytest.raises(ValueError, match="^SHA-256 checkpoint length does not match source offset$"):
+            ResumableSha256.restore(zero_bits, overflowing, backend)
+
+
+def test_stock_still_produces_the_synthetic_fixture_beyond_four_gib():
+    state = bytes.fromhex(SYNTHETIC_STATE)
+    assert int.from_bytes(state[:8], "big") == BEYOND_FOUR_GIB * 8
+    stock = Stock.restore(state, BEYOND_FOUR_GIB)
+    stock.update(SYNTHETIC_TAIL[:128])
+    assert stock.checkpoint().hex() == SYNTHETIC_STATE_AFTER_TWO_BLOCKS
+    stock.update(SYNTHETIC_TAIL[128:])
+    assert stock.hexdigest() == SYNTHETIC_DIGEST
+
+
+@every_backend
+def test_digest_and_state_from_a_synthetic_state_beyond_four_gib_equal_stock(backend):
+    state = bytes.fromhex(SYNTHETIC_STATE)
+    native, stock = ResumableSha256.restore(state, BEYOND_FOUR_GIB, backend), Stock.restore(state, BEYOND_FOUR_GIB)
+    assert native.state() == stock.checkpoint() == state
+    native.update(SYNTHETIC_TAIL[:128])
+    stock.update(SYNTHETIC_TAIL[:128])
+    assert native.state() == stock.checkpoint()
+    native.update(SYNTHETIC_TAIL[128:])
+    stock.update(SYNTHETIC_TAIL[128:])
+    assert native.hexdigest() == stock.hexdigest() == SYNTHETIC_DIGEST
+
+
+@every_backend
+def test_update_accepts_ctypes_arrays_like_stock(backend):
+    flat = (ctypes.c_ubyte * len(MESSAGE)).from_buffer_copy(MESSAGE)
+    words = (ctypes.c_uint32 * 4)(1, 2, 3, 4)
+    grid = ((ctypes.c_ubyte * 3) * 5)()
+    native, reference = ResumableSha256(backend), hashlib.sha256()
+    for array in (flat, (ctypes.c_ubyte * 0)(), words, grid):
+        native.update(array)
+        reference.update(bytes(array))
+    assert native.hexdigest() == reference.hexdigest()
+    stock = Stock()
+    stock.update(flat)
+    stock.update((ctypes.c_ubyte * 0)())
+    assert stock.hexdigest() == DIGEST
 
 
 def test_restore_needs_an_integer_offset():
