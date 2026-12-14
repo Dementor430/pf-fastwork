@@ -19,6 +19,7 @@ class CatalogTest(unittest.TestCase):
                 "prototype openssl workers=2",
                 "prototype hashlib workers=16",
                 "prototype resumable workers=2",
+                "prototype native workers=2",
                 "micro",
                 "source ceiling",
             },
@@ -52,6 +53,7 @@ class SelectTest(unittest.TestCase):
                 "prototype hashlib workers=2",
                 "prototype openssl workers=2",
                 "prototype resumable workers=2",
+                "prototype native workers=2",
             ],
         )
 
@@ -103,6 +105,18 @@ class CommandTest(unittest.TestCase):
                 "uv", "run", "--no-project", "--managed-python", "-p", "3.13",
                 "--with-requirements", "/repo/bench/requirements.txt",
                 "python", "/repo/bench/bench.py", "full", "4",
+            ],
+        )
+
+    def test_native_variant_installs_this_project_into_the_worker_environment(self):
+        by_name = {v.name: v for v in variants.VARIANTS}
+        self.assertEqual(
+            by_name["prototype native workers=2"].command("/repo/bench"),
+            [
+                "uv", "run", "--no-project", "--managed-python", "-p", "3.13",
+                "--with-requirements", "/repo/bench/requirements.txt",
+                "--with-editable", "/repo",
+                "python", "/repo/bench/bench_fast.py", "speed", "native", "2",
             ],
         )
 
