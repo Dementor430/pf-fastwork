@@ -275,6 +275,20 @@ def test_source_closed_early_leaves_the_fetcher_usable(origin):
     assert len(origin.seen("a.bin")) < 20
 
 
+def test_source_closed_before_its_fetch_started_gives_its_buffer_back(origin):
+    origin.publish({"a.bin": payload(5000), "b.bin": payload(3000, 1)})
+    origin.inject(stall_body(30, after=10), times=None)
+    with HttpFetcher(connections=1, span=SPAN) as fetcher:
+        stalled = fetcher.open(request("a.bin", 5000))
+        settled_requests(origin, 1)
+        stalled.close()
+        queued = fetcher.open(request("b.bin", 3000))
+        assert fetcher.spans_alive == 2
+        queued.close()
+        assert fetcher.spans_alive == 1
+    assert origin.seen("b.bin") == []
+
+
 def test_closing_the_fetcher_ends_a_fetch_that_waits_on_a_stalled_body(origin):
     origin.publish({"a.bin": payload(5000)})
     origin.inject(stall_body(30, after=10), times=None)

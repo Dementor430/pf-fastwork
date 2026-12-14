@@ -7,6 +7,8 @@ Unofficial faster hashing pipeline for pirateface's pf work
 nix-shell --run 'uv run --locked pytest'
 ```
 
+`tests/fetch/` covers the span fetcher in `python/pf_fastwork/fetch/` against a scripted origin (a hub and a CDN on two loopback ports, with fault injection) and compares its outcomes, error messages and waits with stock `pirateface.work.source`.
+
 The golden suite in `tests/` builds every case with stock `pirateface==0.3.0` and with each builder registered in `tests/builders.py`, and fails on any byte of difference. It talks only to an in-process fake hub on 127.0.0.1.
 
 ## Benchmark
@@ -63,6 +65,9 @@ the reference for the torrent comparison. `python3 bench/all.py --list` prints t
   than the available RAM the output carries a warning, because nginx then reads from disk.
 - The `tqdm to /dev/null` rows add a tqdm bar that writes to /dev/null. This is not the stock progress bar,
   which only draws on a terminal.
+- The `fetch only` rows hash nothing: stock `Stream` read in 16 KiB blocks with a hash that does nothing, the
+  prototype `SpanFetcher`, and the fetcher of `python/pf_fastwork/fetch` with every file opened ahead, with one
+  file at a time, and with connection reuse switched off.
 - Each round starts one variant later than the round before, so no variant always runs first or last.
 
 ### Options
@@ -76,6 +81,7 @@ the reference for the torrent comparison. `python3 bench/all.py --list` prints t
 | `--hf-repo ORG/NAME`, `--hf-revision REV`, `--hf-max-gib N` | add a job that downloads from huggingface.co, anonymously and read-only |
 | `--bench-dir DIR` | data and results, default `~/.cache/pf-fastwork/bench` |
 | `--port N` | nginx port on 127.0.0.1, default any free port |
+| `--tls` | serve the local jobs over HTTPS; the certificate is made for the run, trusted only by its workers through `SSL_CERT_FILE`, and deleted with the run's scratch files |
 | `--json FILE` | where to append the JSON lines |
 
 Several instances can run next to each other, also on the same bench directory: each picks its own port and
