@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use pf_fastwork_core::adapters::thread_pool::ThreadPool;
 use pf_fastwork_core::{
-    Executor, FileHasher, Finished, ForeignBytes, HashPorts, HashingError, Layout, Resume,
+    Executor, FileHasher, Finished, ForeignBytes, HashPorts, HashingError, Lane, Layout, Resume,
     STATE_BYTES, Sha256Digest, Sha256OneShot, SpanBytes, available_backends,
 };
 use support::pipeline::{
@@ -307,6 +307,43 @@ fn nothing_is_committed_before_every_hash_of_a_piece_has_arrived() {
         assert_eq!(leaves, reference.leaves[..pieces * 16 * 32]);
     }
     assert_eq!(offset, 3 * SMALLEST_PIECE);
+}
+
+#[test]
+fn a_piece_is_committed_only_when_all_three_kinds_of_hash_have_reached_it() {
+    let data = patterned_message(3 * PIECE);
+    let held_back = [
+        (Some(Lane::V1Pieces), None, Some(Lane::WholeFile)),
+        (Some(Lane::WholeFile), None, Some(Lane::V1Pieces)),
+        (Some(Lane::WholeFile), Some(Lane::V1Pieces), None),
+    ];
+    for (first, second, last) in held_back {
+        let executor = Arc::new(Reordering::seeded(11));
+        let mut hasher = FileHasher::new(
+            executor.clone(),
+            default_ports(),
+            layout(SMALLEST_PIECE, true),
+        )
+        .unwrap();
+        hasher.add(OwnedSpan(data.clone())).unwrap();
+        for lane in [first, second].into_iter().flatten() {
+            executor.run_lane(lane);
+        }
+        if last.is_some() {
+            executor.run_any_order_tasks_latest_first();
+        }
+        assert_eq!(
+            hasher.take_committed().unwrap().offset,
+            0,
+            "{last:?} held back"
+        );
+        executor.run_all();
+        let committed = hasher.take_committed().unwrap();
+        let mut whole = pf_fastwork_core::ResumableSha256::new(default_ports().sha256_compression);
+        whole.update(&data);
+        assert_eq!(committed.offset, 3 * SMALLEST_PIECE);
+        assert_eq!(committed.sha256_state, whole.state().unwrap());
+    }
 }
 
 #[test]

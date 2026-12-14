@@ -118,6 +118,22 @@ impl Reordering {
         }
     }
 
+    pub fn run_lane(&self, lane: Lane) {
+        loop {
+            let task = {
+                let mut held = self.held.lock().unwrap();
+                match lane {
+                    Lane::WholeFile => held.whole_file.pop_front(),
+                    Lane::V1Pieces => held.v1_pieces.pop_front(),
+                }
+            };
+            match task {
+                Some(task) => task(),
+                None => return,
+            }
+        }
+    }
+
     pub fn run_any_order_tasks_latest_first(&self) {
         loop {
             let task = self.held.lock().unwrap().any_order.pop();

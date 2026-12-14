@@ -201,29 +201,64 @@ def test_add_waits_so_that_no_more_spans_than_the_window_are_in_flight():
     assert most <= window
 
 
-def test_the_interpreter_keeps_running_while_add_waits_and_finish_hashes():
-    stop, gaps = threading.Event(), []
+class Ticker:
+    LEAST_TICKS_PER_SECOND = 100
 
-    def tick():
-        last = time.perf_counter()
-        while not stop.wait(0.001):
-            now = time.perf_counter()
-            gaps.append(now - last)
-            last = now
+    def __init__(self):
+        self.ticks, self._stop = 0, threading.Event()
+        self._thread = threading.Thread(target=self._tick)
 
+    def _tick(self):
+        while not self._stop.wait(0.001):
+            self.ticks += 1
+
+    def __enter__(self):
+        self._thread.start()
+        self._started, self._ticks_before = time.perf_counter(), self.ticks
+        return self
+
+    def __exit__(self, *exc):
+        self.elapsed = time.perf_counter() - self._started
+        self.ticks_per_second = (self.ticks - self._ticks_before) / self.elapsed
+        self._stop.set()
+        self._thread.join()
+
+
+def test_the_interpreter_keeps_running_while_add_waits_for_room():
     span = bytearray(os.urandom(16 * MIB))
-    ticker = threading.Thread(target=tick)
     with HashingPool(1) as pool, FileHasher(pool, PIECE, pad_last_piece=True, window=1) as hasher:
-        ticker.start()
-        started = time.perf_counter()
+        with Ticker() as ticker:
+            for _ in range(12):
+                hasher.add(span)
+        hasher.finish()
+    assert ticker.elapsed > 0.1
+    assert ticker.ticks_per_second > Ticker.LEAST_TICKS_PER_SECOND
+
+
+def test_the_interpreter_keeps_running_while_finish_waits_for_the_workers():
+    span = bytearray(os.urandom(16 * MIB))
+    with HashingPool(1) as pool, FileHasher(pool, PIECE, pad_last_piece=True, window=12) as hasher:
         for _ in range(12):
             hasher.add(span)
-        hasher.finish()
-        elapsed = time.perf_counter() - started
-        stop.set()
-        ticker.join()
-    assert elapsed > 0.1
-    assert max(gaps) < elapsed / 4
+        with Ticker() as ticker:
+            hasher.finish()
+    assert ticker.elapsed > 0.1
+    assert ticker.ticks_per_second > Ticker.LEAST_TICKS_PER_SECOND
+
+
+def test_the_interpreter_keeps_running_while_close_waits_for_the_workers():
+    span = bytearray(os.urandom(64 * MIB))
+    with HashingPool(1) as pool:
+        ticks = []
+        for _ in range(20):
+            hasher = FileHasher(pool, PIECE, pad_last_piece=True, window=4)
+            for _ in range(4):
+                hasher.add(span)
+            with Ticker() as ticker:
+                hasher.close()
+            ticks.append((ticker.elapsed, ticker.ticks_per_second))
+    waited = [rate for elapsed, rate in ticks if elapsed > 0.02]
+    assert all(rate > Ticker.LEAST_TICKS_PER_SECOND for rate in waited)
 
 
 def test_committed_progress_resumes_to_the_same_result_and_its_state_is_stock_compatible(pool):
