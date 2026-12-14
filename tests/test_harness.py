@@ -4,8 +4,9 @@ import urllib.request
 import pytest
 from pirateface.seed import hybrid
 
+from bencoded import decode
 from builders import BUILDERS
-from cases import MULTI_FILE_CASES, PIECE_LENGTHS
+from cases import BLOCK, MULTI_FILE_CASES, PIECE_LAYER_ORDER_CASE, PIECE_LENGTH_CASES, PIECE_LENGTHS, SPAN_CASES
 from golden import publish, require_available
 
 TARGET = hybrid.TARGET_PIECES
@@ -17,6 +18,26 @@ def test_swept_piece_lengths_are_exactly_what_stock_can_choose():
     capped_totals = [LIMIT * length + extra for length in PIECE_LENGTHS for extra in (0, 1)]
     chosen = {hybrid.piece_length(total) for total in [0, 1, *doubling_totals, *capped_totals, 1 << 62]}
     assert sorted(chosen) == PIECE_LENGTHS
+
+
+def test_every_swept_piece_length_pads_its_piece_layer():
+    for case in PIECE_LENGTH_CASES:
+        pieces = -(-max(case.sizes.values()) // case.piece_length)
+        assert pieces >= 3 and pieces & (pieces - 1), f"{case.name} never hashes the piece pad"
+
+
+def test_no_static_span_needs_more_requests_than_blocks():
+    for case in SPAN_CASES:
+        assert case.span >= BLOCK, f"{case.name} would take {case.total_size // case.span} range requests"
+
+
+def test_piece_layer_case_has_roots_out_of_file_order(hub):
+    torrent = decode(publish(hub, PIECE_LAYER_ORDER_CASE).expected.torrent)
+    tree = torrent[b"info"][b"file tree"]
+    roots_in_file_order = [tree[path.encode()][b""][b"pieces root"] for path in sorted(PIECE_LAYER_ORDER_CASE.sizes)]
+    assert len(roots_in_file_order) >= 4
+    assert roots_in_file_order != sorted(roots_in_file_order)
+    assert list(torrent[b"piece layers"]) == sorted(roots_in_file_order)
 
 
 def _covers(ranges, size):
