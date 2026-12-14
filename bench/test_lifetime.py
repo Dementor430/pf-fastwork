@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 BENCH = str(Path(__file__).resolve().parent)
@@ -20,9 +21,18 @@ time.sleep(60)
 def _alive(pid):
     try:
         state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return False
     return state != "Z"
+
+
+class AliveTest(unittest.TestCase):
+    def test_process_that_exits_while_its_stat_is_read_is_not_alive(self):
+        with unittest.mock.patch.object(Path, "read_text", side_effect=ProcessLookupError(3, "No such process")):
+            self.assertFalse(_alive(os.getpid()))
+
+    def test_running_process_is_alive(self):
+        self.assertTrue(_alive(os.getpid()))
 
 
 @unittest.skipUnless(sys.platform == "linux", "parent death signal is a Linux feature")
