@@ -1,4 +1,5 @@
 import hashlib
+import os
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,9 @@ DIGEST = hashlib.sha256(MESSAGE).hexdigest()
 OFFSETS = [64, 16_384, 262_144, 1_048_576, 1_048_640]
 FIXTURE_BYTES = 300_000
 FIXTURE_OFFSET = 262_144
+BEYOND_FOUR_GIB = 5 << 30
+BEYOND_FOUR_GIB_CHUNK = os.urandom(64 << 20)
+BEYOND_FOUR_GIB_TAIL = os.urandom(1_000_003)
 FIXTURE = (Path(__file__).parent / "fixtures" / "stock_checkpoint.txt").read_text().split()
 
 every_implementation = pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
@@ -56,7 +60,7 @@ def test_candidate_state_bytes_equal_stock_state_bytes(implementation, offset):
 @every_implementation
 @every_offset
 def test_candidate_finishes_from_stock_state(implementation, offset):
-    candidate = sha256_spike.Hasher(implementation, stock_checkpoint(offset))
+    candidate = sha256_spike.Hasher.restore(implementation, stock_checkpoint(offset), offset)
     candidate.update(MESSAGE[offset:])
     assert candidate.hexdigest() == DIGEST
 
@@ -76,12 +80,14 @@ def test_state_passes_back_and_forth_at_every_piece_boundary(implementation):
     for offset in range(0, len(MESSAGE) - piece, piece):
         if stock_turn:
             hasher = ResumableSHA256.restore(state, offset) if state else ResumableSHA256()
+        elif state:
+            hasher = sha256_spike.Hasher.restore(implementation, state, offset)
         else:
-            hasher = sha256_spike.Hasher(implementation, state)
+            hasher = sha256_spike.Hasher(implementation)
         hasher.update(MESSAGE[offset : offset + piece])
         state, stock_turn = hasher.checkpoint(), not stock_turn
     resumed = offset + piece
-    candidate = sha256_spike.Hasher(implementation, state)
+    candidate = sha256_spike.Hasher.restore(implementation, state, resumed)
     candidate.update(MESSAGE[resumed:])
     stock = ResumableSHA256.restore(state, resumed)
     stock.update(MESSAGE[resumed:])
@@ -120,3 +126,59 @@ def test_hexdigest_does_not_end_the_stream(implementation):
     assert candidate.hexdigest() == hashlib.sha256(MESSAGE[:1000]).hexdigest()
     candidate.update(MESSAGE[1000:])
     assert candidate.hexdigest() == DIGEST
+
+
+@every_implementation
+def test_candidate_refuses_state_at_another_offset_like_stock(implementation):
+    state = stock_checkpoint(262_144)
+    for wrong_offset in [64, 262_080, 262_208, 524_288]:
+        with pytest.raises(ValueError, match="does not match source offset"):
+            ResumableSHA256.restore(state, wrong_offset)
+        with pytest.raises(ValueError, match="does not match source offset"):
+            sha256_spike.Hasher.restore(implementation, state, wrong_offset)
+
+
+@every_implementation
+def test_candidate_refuses_unaligned_offset_like_stock(implementation):
+    state = stock_checkpoint(262_144)
+    with pytest.raises(ValueError, match="invalid SHA-256 checkpoint"):
+        ResumableSHA256.restore(state, 262_145)
+    with pytest.raises(ValueError, match="invalid SHA-256 checkpoint"):
+        sha256_spike.Hasher.restore(implementation, state, 262_145)
+
+
+def feed_beyond_four_gib(hasher):
+    for _ in range(BEYOND_FOUR_GIB // len(BEYOND_FOUR_GIB_CHUNK)):
+        hasher.update(BEYOND_FOUR_GIB_CHUNK)
+    return hasher
+
+
+@pytest.fixture(scope="module")
+def stock_beyond_four_gib():
+    stock = feed_beyond_four_gib(ResumableSHA256())
+    state = stock.checkpoint()
+    stock.update(BEYOND_FOUR_GIB_TAIL)
+    reference = feed_beyond_four_gib(hashlib.sha256())
+    reference.update(BEYOND_FOUR_GIB_TAIL)
+    assert stock.hexdigest() == reference.hexdigest()
+    return state, reference.hexdigest()
+
+
+@every_implementation
+def test_state_and_digest_match_stock_beyond_four_gib(implementation, stock_beyond_four_gib):
+    stock_state, digest = stock_beyond_four_gib
+    assert int.from_bytes(stock_state[:8], "big") == BEYOND_FOUR_GIB * 8 > 1 << 35
+    candidate = feed_beyond_four_gib(sha256_spike.Hasher(implementation))
+    assert candidate.checkpoint() == stock_state
+    candidate.update(BEYOND_FOUR_GIB_TAIL)
+    assert candidate.hexdigest() == digest
+    from_stock = sha256_spike.Hasher.restore(implementation, stock_state, BEYOND_FOUR_GIB)
+    from_stock.update(BEYOND_FOUR_GIB_TAIL)
+    assert from_stock.hexdigest() == digest
+    stock = ResumableSHA256.restore(candidate_checkpoint_of(implementation, stock_state), BEYOND_FOUR_GIB)
+    stock.update(BEYOND_FOUR_GIB_TAIL)
+    assert stock.hexdigest() == digest
+
+
+def candidate_checkpoint_of(implementation, state):
+    return sha256_spike.Hasher.restore(implementation, state, BEYOND_FOUR_GIB).checkpoint()

@@ -7,9 +7,10 @@ use std::time::Instant;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use sha256_spike::{
-    AwsLcBlocks, AwsLcContext, CryptogamsBlocks, OpenSslContext, ResumableSha256, Sha2Compress,
-    Sha2Serialized, aws_lc_sha1, aws_lc_sha256, cryptogams_sha1, cryptogams_sha256, openssl_sha1,
-    openssl_sha256,
+    AwsLcBlocks, AwsLcContext, CodePath, CryptogamsBlocks, DotAsmBlocks, OpenSslContext,
+    ResumableSha256, Sha2Compress, Sha2Serialized, available_code_paths, aws_lc_sha1,
+    aws_lc_sha256, cryptogams_sha1, cryptogams_sha256, dot_asm_sha1, dot_asm_sha256,
+    force_code_path, openssl_sha1, openssl_sha256,
 };
 
 const MIB: usize = 1 << 20;
@@ -75,6 +76,30 @@ fn ring_stream(data: &[u8], update_bytes: usize) -> f64 {
     })
 }
 
+fn forced_code_paths(data: &[u8]) {
+    println!("\n### Forced code paths of the generated assembly, one thread, MB/s\n");
+    println!(
+        "| forced path | OpenSSL perlasm SHA-256 | dot-asm SHA-256 | OpenSSL perlasm SHA-1 | dot-asm SHA-1 |"
+    );
+    println!("|---|---|---|---|---|");
+    let stream_bytes = &data[..STREAM_BYTES];
+    for path in available_code_paths() {
+        unsafe {
+            force_code_path(path);
+        }
+        println!(
+            "| {path:?} | {:.0} | {:.0} | {:.0} | {:.0} |",
+            stream::<CryptogamsBlocks>(stream_bytes, LARGE_UPDATE),
+            stream::<DotAsmBlocks>(stream_bytes, LARGE_UPDATE),
+            one_shot_rate(data, PIECE_BYTES, 1, cryptogams_sha1),
+            one_shot_rate(data, PIECE_BYTES, 1, dot_asm_sha1),
+        );
+    }
+    unsafe {
+        force_code_path(CodePath::Detected);
+    }
+}
+
 fn sha256_streams(data: &[u8]) {
     println!("\n### Resumable whole-file SHA-256, one thread, MB/s\n");
     println!("| implementation | 16 MiB updates | 16 KiB updates | state export |");
@@ -85,6 +110,7 @@ fn sha256_streams(data: &[u8]) {
     stream_row::<AwsLcBlocks>(data, "public SHA256_TransformBlocks on caller-owned words");
     stream_row::<OpenSslContext>(data, "SHA256_CTX fields, deprecated since OpenSSL 3.0");
     stream_row::<CryptogamsBlocks>(data, "block function on caller-owned words");
+    stream_row::<DotAsmBlocks>(data, "block function on caller-owned words");
     println!(
         "| ring 0.17.14 digest::Context | {:.0} | {:.0} | none |",
         ring_stream(data, LARGE_UPDATE),
@@ -92,7 +118,12 @@ fn sha256_streams(data: &[u8]) {
     );
 }
 
-fn one_shot_rate<const N: usize>(data: &[u8], message_bytes: usize, threads: usize, hash: fn(&[u8]) -> [u8; N]) -> f64 {
+fn one_shot_rate<const N: usize>(
+    data: &[u8],
+    message_bytes: usize,
+    threads: usize,
+    hash: fn(&[u8]) -> [u8; N],
+) -> f64 {
     let share = data.len() / threads / message_bytes * message_bytes;
     megabytes_per_second(share * threads, REPEATS, || {
         thread::scope(|scope| {
@@ -112,7 +143,10 @@ fn sha2_crate_sha256(data: &[u8]) -> [u8; 32] {
 }
 
 fn ring_sha256(data: &[u8]) -> [u8; 32] {
-    ring::digest::digest(&ring::digest::SHA256, data).as_ref().try_into().unwrap()
+    ring::digest::digest(&ring::digest::SHA256, data)
+        .as_ref()
+        .try_into()
+        .unwrap()
 }
 
 fn sha1_crate_sha1(data: &[u8]) -> [u8; 20] {
@@ -120,10 +154,18 @@ fn sha1_crate_sha1(data: &[u8]) -> [u8; 20] {
 }
 
 fn ring_sha1(data: &[u8]) -> [u8; 20] {
-    ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, data).as_ref().try_into().unwrap()
+    ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, data)
+        .as_ref()
+        .try_into()
+        .unwrap()
 }
 
-fn scaling_table<const N: usize>(title: &str, data: &[u8], message_bytes: usize, candidates: &[(&str, fn(&[u8]) -> [u8; N])]) {
+fn scaling_table<const N: usize>(
+    title: &str,
+    data: &[u8],
+    message_bytes: usize,
+    candidates: &[(&str, fn(&[u8]) -> [u8; N])],
+) {
     println!("\n### {title}, MB/s\n");
     println!("| implementation | 1 thread | 2 threads | 4 threads | 8 threads |");
     println!("|---|---|---|---|---|");
@@ -145,8 +187,18 @@ fn leaves(data: &[u8]) {
             ("sha2 0.11.3 Sha256::digest", sha2_crate_sha256),
             ("ring 0.17.14 digest::digest", ring_sha256),
             ("aws-lc-sys 0.48.0 SHA256", aws_lc_sha256),
-            ("openssl-sys 0.9.118 EVP_Q_digest (OpenSSL 3.5.9)", openssl_sha256),
-            ("OpenSSL 3.5.9 sha256_block_data_order (generated CRYPTOGAMS asm)", cryptogams_sha256),
+            (
+                "openssl-sys 0.9.118 EVP_Q_digest (OpenSSL 3.5.9)",
+                openssl_sha256,
+            ),
+            (
+                "OpenSSL 3.5.9 perlasm sha256_block_data_order",
+                cryptogams_sha256,
+            ),
+            (
+                "dot-asm/cryptogams 4acc4a3 sha256_block_data_order",
+                dot_asm_sha256,
+            ),
         ],
     );
 }
@@ -160,8 +212,18 @@ fn pieces(data: &[u8]) {
             ("sha1 0.11.0 Sha1::digest", sha1_crate_sha1),
             ("ring 0.17.14 digest::digest", ring_sha1),
             ("aws-lc-sys 0.48.0 SHA1", aws_lc_sha1),
-            ("openssl-sys 0.9.118 EVP_Q_digest (OpenSSL 3.5.9)", openssl_sha1),
-            ("OpenSSL 3.5.9 sha1_block_data_order (generated CRYPTOGAMS asm)", cryptogams_sha1),
+            (
+                "openssl-sys 0.9.118 EVP_Q_digest (OpenSSL 3.5.9)",
+                openssl_sha1,
+            ),
+            (
+                "OpenSSL 3.5.9 perlasm sha1_block_data_order",
+                cryptogams_sha1,
+            ),
+            (
+                "dot-asm/cryptogams 4acc4a3 sha1_block_data_order (scalar only)",
+                dot_asm_sha1,
+            ),
         ],
     );
 }
@@ -178,11 +240,29 @@ fn describe_cpu() {
             .to_string()
     };
     let flags = field("flags");
-    let has = |flag: &str| if flags.split_whitespace().any(|present| present == flag) { "yes" } else { "no" };
+    let has = |flag: &str| {
+        if flags.split_whitespace().any(|present| present == flag) {
+            "yes"
+        } else {
+            "no"
+        }
+    };
     println!("CPU: {}", field("model name"));
-    println!("sha_ni: {}, avx2: {}, bmi2: {}, avx512f: {}", has("sha_ni"), has("avx2"), has("bmi2"), has("avx512f"));
-    println!("logical CPUs: {}", thread::available_parallelism().map_or(0, |count| count.get()));
-    println!("build: {}", env::var("BENCH_LABEL").unwrap_or_else(|_| "default RUSTFLAGS".to_string()));
+    println!(
+        "sha_ni: {}, avx2: {}, bmi2: {}, avx512f: {}",
+        has("sha_ni"),
+        has("avx2"),
+        has("bmi2"),
+        has("avx512f")
+    );
+    println!(
+        "logical CPUs: {}",
+        thread::available_parallelism().map_or(0, |count| count.get())
+    );
+    println!(
+        "build: {}",
+        env::var("BENCH_LABEL").unwrap_or_else(|_| "default RUSTFLAGS".to_string())
+    );
     println!(
         "runtime detection: sha {}, avx2 {}, bmi2 {}",
         is_x86_feature_detected!("sha"),
@@ -194,12 +274,15 @@ fn describe_cpu() {
         STREAM_BYTES / MIB,
         DATA_BYTES / MIB
     );
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    println!("kernel: {}", kernel.trim());
     println!("provisional, machine shared");
 }
 
 fn main() {
     let sections: Vec<String> = env::args().skip(1).collect();
-    let wanted = |section: &str| sections.is_empty() || sections.iter().any(|chosen| chosen == section);
+    let wanted =
+        |section: &str| sections.is_empty() || sections.iter().any(|chosen| chosen == section);
     describe_cpu();
     let data = random_bytes(DATA_BYTES);
     if wanted("stream") {
@@ -210,5 +293,8 @@ fn main() {
     }
     if wanted("pieces") {
         pieces(&data);
+    }
+    if wanted("paths") {
+        forced_code_paths(&data);
     }
 }

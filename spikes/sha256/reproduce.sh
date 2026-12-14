@@ -5,9 +5,10 @@ cd "$(dirname "$0")"
 : "${OPENSSL_SOURCE:?run through nix-shell from the repository root: nix-shell --run spikes/sha256/reproduce.sh}"
 venv="${SHA256_SPIKE_VENV:-$PWD/.venv}"
 
+cargo fmt --check
 cargo test --release
 echo "SHA-NI code paths under qemu-user -cpu max: correctness only, never speed"
-for emulated in $(cargo test --release --no-run 2>&1 | grep -o 'target/release/deps/\(state\|oneshot\)-[0-9a-f]*'); do
+for emulated in $(cargo test --release --no-run 2>&1 | grep -o 'target/release/deps/\(state\|oneshot\|paths\)-[0-9a-f]*'); do
   qemu-x86_64 -cpu max "$emulated" | grep -E '^test result'
 done
 qemu-x86_64 -cpu max target/release/bench cpu | grep 'runtime detection'

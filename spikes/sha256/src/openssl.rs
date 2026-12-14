@@ -23,9 +23,9 @@ impl ResumableSha256 for OpenSslContext {
         Self(initial_context())
     }
 
-    fn update(&mut self, data: &[u8]) {
+    unsafe fn update_raw(&mut self, data: *const u8, length: usize) {
         unsafe {
-            SHA256_Update(&mut self.0, data.as_ptr().cast(), data.len());
+            SHA256_Update(&mut self.0, data.cast(), length);
         }
     }
 
@@ -36,8 +36,9 @@ impl ResumableSha256 for OpenSslContext {
         encode_checkpoint(u64::from(self.0.Nh) << 32 | u64::from(self.0.Nl), &self.0.h)
     }
 
-    fn restore(checkpoint: &Checkpoint) -> Result<Self, StateError> {
-        let (bits, words) = decode_checkpoint(checkpoint)?;
+    fn restore(checkpoint: &Checkpoint, expected_bytes: u64) -> Result<Self, StateError> {
+        let words = decode_checkpoint(checkpoint, expected_bytes)?;
+        let bits = expected_bytes * 8;
         let mut context = initial_context();
         context.h = words;
         context.Nl = bits as u32;
@@ -57,7 +58,15 @@ impl ResumableSha256 for OpenSslContext {
 pub fn openssl_sha256(data: &[u8]) -> [u8; 32] {
     let mut digest = [0u8; 32];
     unsafe {
-        EVP_Q_digest(ptr::null_mut(), c"SHA256".as_ptr(), ptr::null(), data.as_ptr().cast(), data.len(), digest.as_mut_ptr(), ptr::null_mut());
+        EVP_Q_digest(
+            ptr::null_mut(),
+            c"SHA256".as_ptr(),
+            ptr::null(),
+            data.as_ptr().cast(),
+            data.len(),
+            digest.as_mut_ptr(),
+            ptr::null_mut(),
+        );
     }
     digest
 }
@@ -65,7 +74,15 @@ pub fn openssl_sha256(data: &[u8]) -> [u8; 32] {
 pub fn openssl_sha1(data: &[u8]) -> [u8; 20] {
     let mut digest = [0u8; 20];
     unsafe {
-        EVP_Q_digest(ptr::null_mut(), c"SHA1".as_ptr(), ptr::null(), data.as_ptr().cast(), data.len(), digest.as_mut_ptr(), ptr::null_mut());
+        EVP_Q_digest(
+            ptr::null_mut(),
+            c"SHA1".as_ptr(),
+            ptr::null(),
+            data.as_ptr().cast(),
+            data.len(),
+            digest.as_mut_ptr(),
+            ptr::null_mut(),
+        );
     }
     digest
 }

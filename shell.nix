@@ -16,9 +16,15 @@ pkgs.mkShell {
     pkgs.maturin
     pkgs.pkg-config
     pkgs.openssl
-    pkgs.cmake
+    pkgs.rustfmt
     pkgs.perl
     pkgs.qemu-user
   ];
   OPENSSL_SOURCE = pkgs.srcOnly pkgs.openssl;
+  CRYPTOGAMS_SOURCE = pkgs.fetchFromGitHub {
+    owner = "dot-asm";
+    repo = "cryptogams";
+    rev = "4acc4a308eab6049d1cf1c7ba61b353a36ce0e2d";
+    sha256 = "1bx4sxkjjmw8dqbyjp130236bq5vl9ink3kyp7xzkhi6illzl69w";
+  };
 }

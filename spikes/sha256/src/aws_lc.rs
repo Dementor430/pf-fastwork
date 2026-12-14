@@ -3,16 +3,16 @@ use std::mem::MaybeUninit;
 use aws_lc_sys::{SHA256_CTX, SHA256_Final, SHA256_Init, SHA256_TransformBlocks, SHA256_Update};
 
 use crate::blocks::{BlockFunction, BlockHasher};
-use crate::{BLOCK_BYTES, Checkpoint, ResumableSha256, StateError, decode_checkpoint, encode_checkpoint};
+use crate::{Checkpoint, ResumableSha256, StateError, decode_checkpoint, encode_checkpoint};
 
 pub struct AwsLcTransformBlocks;
 
 impl BlockFunction for AwsLcTransformBlocks {
     const NAME: &'static str = "aws-lc-sys 0.48.0 SHA256_TransformBlocks";
 
-    fn compress(words: &mut [u32; 8], whole_blocks: &[u8]) {
+    unsafe fn compress(words: &mut [u32; 8], blocks: *const u8, count: usize) {
         unsafe {
-            SHA256_TransformBlocks(words.as_mut_ptr(), whole_blocks.as_ptr(), whole_blocks.len() / BLOCK_BYTES);
+            SHA256_TransformBlocks(words.as_mut_ptr(), blocks, count);
         }
     }
 }
@@ -37,9 +37,9 @@ impl ResumableSha256 for AwsLcContext {
         Self(initial_context())
     }
 
-    fn update(&mut self, data: &[u8]) {
+    unsafe fn update_raw(&mut self, data: *const u8, length: usize) {
         unsafe {
-            SHA256_Update(&mut self.0, data.as_ptr().cast(), data.len());
+            SHA256_Update(&mut self.0, data.cast(), length);
         }
     }
 
@@ -50,8 +50,9 @@ impl ResumableSha256 for AwsLcContext {
         encode_checkpoint(u64::from(self.0.Nh) << 32 | u64::from(self.0.Nl), &self.0.h)
     }
 
-    fn restore(checkpoint: &Checkpoint) -> Result<Self, StateError> {
-        let (bits, words) = decode_checkpoint(checkpoint)?;
+    fn restore(checkpoint: &Checkpoint, expected_bytes: u64) -> Result<Self, StateError> {
+        let words = decode_checkpoint(checkpoint, expected_bytes)?;
+        let bits = expected_bytes * 8;
         let mut context = initial_context();
         context.h = words;
         context.Nl = bits as u32;
