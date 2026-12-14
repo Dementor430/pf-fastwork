@@ -1,0 +1,68 @@
+import dataclasses
+import fnmatch
+
+PYTHON = "3.13"
+
+
+@dataclasses.dataclass(frozen=True)
+class Variant:
+    name: str
+    script: str
+    args: tuple
+    env: dict = dataclasses.field(default_factory=dict)
+    uses_job: bool = True
+    reference: bool = False
+
+    def command(self, bench_root):
+        return [
+            "uv", "run", "--no-project", "--managed-python", "-p", PYTHON,
+            "--with-requirements", f"{bench_root}/requirements.txt",
+            "python", f"{bench_root}/{self.script}", *self.args,
+        ]
+
+
+TQDM = {"BENCH_TQDM": "1"}
+
+VARIANTS = (
+    Variant("stock threads=1", "bench.py", ("full", "1"), reference=True),
+    Variant("stock threads=1 tqdm", "bench.py", ("full", "1"), env=TQDM, reference=True),
+    Variant("stock threads=4", "bench.py", ("full", "4"), reference=True),
+    Variant("stock threads=4 tqdm", "bench.py", ("full", "4"), env=TQDM, reference=True),
+    Variant("stock stream only", "bench.py", ("stream",)),
+    Variant("prototype hashlib workers=2", "bench_fast.py", ("speed", "hashlib", "2")),
+    Variant("prototype openssl workers=2", "bench_fast.py", ("speed", "openssl", "2")),
+    Variant("prototype hashlib workers=16", "bench_fast.py", ("speed", "hashlib", "16")),
+    Variant("prototype resumable workers=2", "bench_fast.py", ("speed", "resumable", "2")),
+    Variant("micro", "bench.py", ("micro",), uses_job=False),
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class Step:
+    run: int
+    job: str
+    variant: Variant
+
+
+NO_JOB = "-"
+
+
+def schedule(job_names, selected, runs):
+    steps = []
+    for run in range(1, runs + 1):
+        steps += [Step(run, job, v) for job in job_names for v in selected if v.uses_job]
+        steps += [Step(run, NO_JOB, v) for v in selected if not v.uses_job]
+    return steps
+
+
+def _matches(name, pattern):
+    return pattern.lower() in name.lower() or fnmatch.fnmatchcase(name.lower(), pattern.lower())
+
+
+def select(patterns):
+    if not patterns:
+        return list(VARIANTS)
+    unmatched = [p for p in patterns if not any(_matches(v.name, p) for v in VARIANTS)]
+    if unmatched:
+        raise ValueError(f"no variant matches {', '.join(unmatched)}; known: {', '.join(v.name for v in VARIANTS)}")
+    return [v for v in VARIANTS if any(_matches(v.name, p) for p in patterns)]
