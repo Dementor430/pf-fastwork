@@ -17,5 +17,5 @@ python-preference = "only-system"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["prototype", "tests"]
+pythonpath = ["prototype", "tests", "python"]
 addopts = "-ra --strict-markers --strict-config"
