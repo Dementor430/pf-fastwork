@@ -1,7 +1,8 @@
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use sha256_spike::{
-    aws_lc_sha1, aws_lc_sha256, cryptogams_sha1, cryptogams_sha256, openssl_sha1, openssl_sha256,
+    aws_lc_sha1, aws_lc_sha256, cryptogams_sha1, cryptogams_sha256, dot_asm_sha1, dot_asm_sha256,
+    openssl_sha1, openssl_sha256,
 };
 
 const LENGTHS: [usize; 10] = [0, 1, 55, 56, 63, 64, 65, 16_384, 262_144, 300_007];
@@ -62,4 +63,14 @@ fn openssl_sha1_agrees_with_sha1_crate() {
 #[test]
 fn cryptogams_sha1_agrees_with_sha1_crate() {
     agrees_on_sha1(cryptogams_sha1);
+}
+
+#[test]
+fn dot_asm_sha256_agrees_with_sha2_crate() {
+    agrees_on_sha256(dot_asm_sha256);
+}
+
+#[test]
+fn dot_asm_sha1_agrees_with_sha1_crate() {
+    agrees_on_sha1(dot_asm_sha1);
 }
