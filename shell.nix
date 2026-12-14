@@ -11,5 +11,14 @@ pkgs.mkShell {
     pkgs.py-spy
     pkgs.nginx
     pkgs.curl
+    pkgs.cargo
+    pkgs.rustc
+    pkgs.maturin
+    pkgs.pkg-config
+    pkgs.openssl
+    pkgs.cmake
+    pkgs.perl
+    pkgs.qemu-user
   ];
+  OPENSSL_SOURCE = pkgs.srcOnly pkgs.openssl;
 }
