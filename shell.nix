@@ -17,6 +17,7 @@ pkgs.mkShell {
     pkgs.pkg-config
     pkgs.openssl
     pkgs.rustfmt
+    pkgs.clippy
     pkgs.perl
     pkgs.qemu-user
   ];

@@ -1,0 +1,18 @@
+[package]
+name = "pf-fastwork-py"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+pf-fastwork-core = { path = "../pf-fastwork-core" }
+pyo3 = { workspace = true }
+
+[lints]
+workspace = true

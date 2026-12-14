@@ -1,0 +1,19 @@
+[package]
+name = "pf-fastwork-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["aws-lc"]
+aws-lc = ["dep:aws-lc-sys"]
+
+[dependencies]
+aws-lc-sys = { workspace = true, optional = true }
+sha2 = { workspace = true }
+sha1 = { workspace = true }
+
+[lints]
+workspace = true
