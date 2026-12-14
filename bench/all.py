@@ -23,6 +23,7 @@ LOCAL_JOBS = {"model": jobs.MODEL, "small": jobs.MANY_SMALL}
 MIN_HUGE_GIB = 20
 HF_JOB = "hf"
 SCRATCH = ("nginx", "config", "cache", "seeds")
+EXPECTED_FAILURES = (ValueError, OSError, jobs.NotEnoughDisk, server.ServerError)
 
 
 def default_bench_dir():
@@ -185,11 +186,14 @@ def _terminate(signum, frame):
 
 
 def main(argv):
-    options = parse_options(argv)
     try:
-        selected = variants.select([p for p in options.variants.split(",") if p])
-    except ValueError as e:
-        sys.exit(str(e))
+        return run(parse_options(argv))
+    except EXPECTED_FAILURES as e:
+        sys.exit(f"benchmark aborted: {e}")
+
+
+def run(options):
+    selected = variants.select([p for p in options.variants.split(",") if p])
     if options.list:
         print("\n".join(v.name for v in variants.VARIANTS))
         return 0
